@@ -28,7 +28,7 @@ import {
 } from "../shared/rpc";
 import { LIBRARY_SCREEN_ID, SETTINGS_SCREEN_ID } from "./commands";
 import { isChineseLocale, messages } from "./i18n";
-import { PotatoIcon } from "./icons";
+import { POTATO_ICON } from "../shared/icons";
 
 type FilterTab = "playbook" | "skill" | "principle" | "persona" | "guide" | "adapter";
 
@@ -93,7 +93,7 @@ export function createLibraryComponents(client: PluginClientContext) {
     const { t } = useTranslation(messages);
     return (
       <SidebarRow
-        icon={PotatoIcon}
+        icon={POTATO_ICON}
         label={t("common.pluginTitle")}
         active={currentScreen?.screenId === LIBRARY_SCREEN_ID}
         onPress={() => openScreen({ screenId: LIBRARY_SCREEN_ID })}
@@ -457,7 +457,7 @@ export function createLibraryComponents(client: PluginClientContext) {
         <View style={styles.header}>
           <View style={styles.headerTop}>
             <View style={styles.titleRow}>
-              <Icon icon={PotatoIcon} size={20} color={theme.colors.accent} />
+              <Icon icon={POTATO_ICON} size={20} color={theme.colors.accent} />
               <Text accessibilityLanguage={locale} style={styles.title}>
                 {t("library.title")}
               </Text>
