@@ -1,15 +1,21 @@
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { resolvePstackRoot } from "./corpus";
+
+const COPY_MARKER_FILE = ".paseo-pstack-synced.json";
 
 const CORE_EXPORT_SKILLS = [
   "poteto-mode",
@@ -44,15 +50,75 @@ function getGlobalSkillsDir(): string {
   return path.join(homedir(), ".agents", "skills");
 }
 
-function isSymlinkIntoPstack(linkPath: string, pstackSkillsDir: string): boolean {
+function normalizeFsPath(p: string): string {
+  const cleaned = p.replace(/^\\\\\?\\/, "");
+  const resolved = path.resolve(cleaned).replace(/[\\/]+$/, "");
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function entryExists(p: string): boolean {
   try {
-    const stat = lstatSync(linkPath);
-    if (!stat.isSymbolicLink()) return false;
-    const target = readlinkSync(linkPath);
-    const resolved = path.resolve(path.dirname(linkPath), target);
-    return resolved.startsWith(pstackSkillsDir + path.sep) || resolved === pstackSkillsDir;
+    lstatSync(p);
+    return true;
   } catch {
     return false;
+  }
+}
+
+function isManagedEntry(entryPath: string, pstackSkillsDir: string): boolean {
+  try {
+    const stat = lstatSync(entryPath);
+    if (stat.isSymbolicLink()) {
+      const target = readlinkSync(entryPath);
+      const resolvedTarget = normalizeFsPath(path.resolve(path.dirname(entryPath), target));
+      const normalizedRoot = normalizeFsPath(pstackSkillsDir);
+      return (
+        resolvedTarget === normalizedRoot ||
+        resolvedTarget.startsWith(normalizedRoot + path.sep) ||
+        (path.basename(entryPath).startsWith("pstack-") &&
+          resolvedTarget.includes(`${path.sep}paseo-pstack${path.sep}`))
+      );
+    }
+    if (stat.isDirectory()) {
+      const markerPath = path.join(entryPath, COPY_MARKER_FILE);
+      if (existsSync(markerPath)) {
+        const parsed = JSON.parse(readFileSync(markerPath, "utf8")) as { managedBy?: string };
+        return parsed.managedBy === "paseo-pstack";
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function linkOrCopySkill(source: string, dest: string): "link" | "copy" {
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  try {
+    symlinkSync(source, dest, linkType);
+    return "link";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== "EPERM" && code !== "EACCES" && code !== "ENOTSUP" && code !== "UNKNOWN") {
+      throw error;
+    }
+    // Fallback for restricted Windows environments where symlinks/junctions are disallowed.
+    cpSync(source, dest, { recursive: true });
+    writeFileSync(
+      path.join(dest, COPY_MARKER_FILE),
+      JSON.stringify({ managedBy: "paseo-pstack", source }, null, 2) + "\n",
+      "utf8",
+    );
+    return "copy";
+  }
+}
+
+function removeManagedEntry(entryPath: string): void {
+  const stat = lstatSync(entryPath);
+  if (stat.isSymbolicLink()) {
+    unlinkSync(entryPath);
+  } else {
+    rmSync(entryPath, { recursive: true, force: true });
   }
 }
 
@@ -82,14 +148,20 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
     for (const name of availableSkills) {
       const source = path.join(pstackSkillsDir, name);
       const dest = path.join(targetDir, `pstack-${name}`);
-      if (existsSync(dest)) {
-        if (isSymlinkIntoPstack(dest, pstackSkillsDir)) {
+      if (entryExists(dest)) {
+        if (isManagedEntry(dest, pstackSkillsDir)) {
+          // Refresh broken or stale-checkout links automatically
+          if (!existsSync(path.join(dest, "SKILL.md"))) {
+            removeManagedEntry(dest);
+            linkOrCopySkill(source, dest);
+            created++;
+          }
           continue;
         }
         skippedConflicts++;
         continue;
       }
-      symlinkSync(source, dest, "dir");
+      linkOrCopySkill(source, dest);
       created++;
     }
 
@@ -114,8 +186,8 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
     if (existsSync(targetDir)) {
       for (const entry of readdirSync(targetDir)) {
         const full = path.join(targetDir, entry);
-        if (isSymlinkIntoPstack(full, pstackSkillsDir)) {
-          unlinkSync(full);
+        if (isManagedEntry(full, pstackSkillsDir)) {
+          removeManagedEntry(full);
           removed++;
         }
       }
@@ -128,7 +200,7 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
       skippedCount: 0,
       removedCount: removed,
       syncedNames: [],
-      message: `Removed ${removed} pstack skill symlink(s) from ${targetDir}.`,
+      message: `Removed ${removed} pstack skill(s) from ${targetDir}.`,
     };
   }
 
@@ -153,7 +225,7 @@ function listSyncedNames(targetDir: string, pstackSkillsDir: string): string[] {
   const names: string[] = [];
   for (const entry of readdirSync(targetDir).sort()) {
     const full = path.join(targetDir, entry);
-    if (isSymlinkIntoPstack(full, pstackSkillsDir)) {
+    if (isManagedEntry(full, pstackSkillsDir)) {
       names.push(entry);
     }
   }
