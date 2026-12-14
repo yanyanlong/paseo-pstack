@@ -4,6 +4,7 @@ import {
   type PluginSidebarItemProps,
   useComposers,
   useRpc,
+  useTranslation,
 } from "@getpaseo/plugin/client";
 import {
   copyText,
@@ -26,24 +27,73 @@ import {
   readItemRpc,
 } from "../shared/rpc";
 import { LIBRARY_SCREEN_ID, SETTINGS_SCREEN_ID } from "./commands";
+import { isChineseLocale, messages } from "./i18n";
 
 type FilterTab = "playbook" | "skill" | "principle" | "persona" | "guide" | "adapter";
 
-const TABS: readonly { key: FilterTab; label: string }[] = [
-  { key: "playbook", label: "Playbooks" },
-  { key: "skill", label: "Skills" },
-  { key: "principle", label: "Principles" },
-  { key: "persona", label: "Personas" },
-  { key: "guide", label: "Guides" },
-  { key: "adapter", label: "Paseo Adapter" },
+const TAB_KEYS: readonly FilterTab[] = [
+  "playbook",
+  "skill",
+  "principle",
+  "persona",
+  "guide",
+  "adapter",
 ];
+
+const KNOWN_CATEGORIES = new Set([
+  "Playbook",
+  "Core & Routing",
+  "Clarify & Frame",
+  "Understand & Catch Up",
+  "Design & Multi-Agent",
+  "Build & Clean",
+  "Verify & Audit",
+  "Improve & Meta",
+  "Workflow",
+  "Core",
+  "Architecture",
+  "Verification",
+  "Delegation",
+  "Meta",
+  "Principle",
+  "Subagent Persona",
+  "Guide",
+  "Harness Adapter",
+  "Core Contract",
+]);
+
+const KNOWN_PLAYBOOK_DESC_KEYS = new Set([
+  "investigation",
+  "bug-fix",
+  "perf-issue",
+  "hillclimb",
+  "runtime-forensics",
+  "trace-forensics",
+  "feature",
+  "refactoring",
+  "prototype",
+  "visual-parity",
+  "authoring-a-skill",
+  "eval",
+  "babysit",
+  "shipping",
+  "autonomous-run",
+  "autopilot-full",
+  "autopilot-stack",
+  "session-pickup",
+  "pause-safely",
+  "multi-phase-plan",
+  "worktree-cleanup",
+  "opening-a-pr",
+]);
 
 export function createLibraryComponents(client: PluginClientContext) {
   function PstackSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
+    const { t } = useTranslation(messages);
     return (
       <SidebarRow
         icon="Crown"
-        label="Pstack"
+        label={t("common.pluginTitle")}
         active={currentScreen?.screenId === LIBRARY_SCREEN_ID}
         onPress={() => openScreen({ screenId: LIBRARY_SCREEN_ID })}
       />
@@ -56,6 +106,7 @@ export function createLibraryComponents(client: PluginClientContext) {
     const buildPrompt = useRpc(buildPromptRpc);
     const [focusedComposer] = useComposers({ focused: true });
     const toast = useToast();
+    const { t, locale } = useTranslation(messages);
 
     const [activeTab, setActiveTab] = useState<FilterTab>("playbook");
     const [searchQuery, setSearchQuery] = useState("");
@@ -67,6 +118,22 @@ export function createLibraryComponents(client: PluginClientContext) {
       staleTime: 60_000,
     });
 
+    function localizedCategory(category: string): string {
+      if (KNOWN_CATEGORIES.has(category)) {
+        return t(`library.categories.${category}` as "library.categories.Playbook");
+      }
+      return category;
+    }
+
+    function localizedDescription(item: PstackCatalogItem): string {
+      if (item.kind === "playbook" && isChineseLocale(locale) && KNOWN_PLAYBOOK_DESC_KEYS.has(item.name)) {
+        return t(
+          `library.playbookDescriptions.${item.name}` as "library.playbookDescriptions.bug-fix",
+        );
+      }
+      return item.description;
+    }
+
     const filteredItems = useMemo(() => {
       const all = catalogQuery.data?.items ?? [];
       const q = searchQuery.trim().toLowerCase();
@@ -76,14 +143,18 @@ export function createLibraryComponents(client: PluginClientContext) {
         }
         if (item.kind !== activeTab) return false;
         if (!q) return true;
+        const catLabel = localizedCategory(item.category).toLowerCase();
+        const descLabel = localizedDescription(item).toLowerCase();
         return (
           item.name.toLowerCase().includes(q) ||
           item.title.toLowerCase().includes(q) ||
           item.category.toLowerCase().includes(q) ||
-          item.description.toLowerCase().includes(q)
+          catLabel.includes(q) ||
+          item.description.toLowerCase().includes(q) ||
+          descLabel.includes(q)
         );
       });
-    }, [catalogQuery.data, activeTab, searchQuery]);
+    }, [catalogQuery.data, activeTab, searchQuery, locale]);
 
     const effectiveSelected = useMemo(() => {
       if (selectedItem) return selectedItem;
@@ -330,12 +401,10 @@ export function createLibraryComponents(client: PluginClientContext) {
         if (focusedComposer) {
           focusedComposer.insertText(`${built.prompt}\n\nTask:\n`);
           await focusedComposer.focus();
-          toast.show(`Inserted ${item.title} into composer`, { variant: "success" });
+          toast.show(t("library.insertedToast", { title: item.title }), { variant: "success" });
         } else {
           await copyText(built.prompt);
-          toast.show("No active agent composer — copied prompt to clipboard", {
-            variant: "info",
-          });
+          toast.show(t("library.copiedNoComposerToast"), { variant: "info" });
         }
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
@@ -350,7 +419,7 @@ export function createLibraryComponents(client: PluginClientContext) {
           userArgs: "",
         });
         await copyText(built.prompt);
-        toast.show(`Copied ${item.title} prompt`, { variant: "success" });
+        toast.show(t("library.copiedPromptToast", { title: item.title }), { variant: "success" });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
       }
@@ -365,13 +434,14 @@ export function createLibraryComponents(client: PluginClientContext) {
     }
 
     if (catalogQuery.error) {
+      const errorText =
+        catalogQuery.error instanceof Error
+          ? catalogQuery.error.message
+          : String(catalogQuery.error);
       return (
         <View style={styles.root}>
-          <Text style={styles.emptyText}>
-            Failed to load pstack catalog:{" "}
-            {catalogQuery.error instanceof Error
-              ? catalogQuery.error.message
-              : String(catalogQuery.error)}
+          <Text accessibilityLanguage={locale} style={styles.emptyText}>
+            {t("library.loadFailed", { error: errorText })}
           </Text>
         </View>
       );
@@ -387,7 +457,9 @@ export function createLibraryComponents(client: PluginClientContext) {
           <View style={styles.headerTop}>
             <View style={styles.titleRow}>
               <Icon name="Crown" size={20} color={theme.colors.accent} />
-              <Text style={styles.title}>Pstack Library</Text>
+              <Text accessibilityLanguage={locale} style={styles.title}>
+                {t("library.title")}
+              </Text>
               {catalogQuery.data?.version ? (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>v{catalogQuery.data.version}</Text>
@@ -396,44 +468,49 @@ export function createLibraryComponents(client: PluginClientContext) {
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Configure Pstack settings"
+              accessibilityLabel={t("library.configureSettingsA11y")}
               onPress={() => client.openSettings(SETTINGS_SCREEN_ID)}
               style={styles.settingsBtn}
             >
               <Icon name="SlidersHorizontal" size={14} color={theme.colors.foreground} />
-              <Text style={styles.settingsBtnText}>Models & Budget</Text>
+              <Text accessibilityLanguage={locale} style={styles.settingsBtnText}>
+                {t("library.modelsAndBudget")}
+              </Text>
             </Pressable>
           </View>
 
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search playbooks, skills, principles..."
+            placeholder={t("library.searchPlaceholder")}
             placeholderTextColor={theme.colors.foregroundMuted}
             style={styles.searchInput}
           />
 
           <View style={styles.tabsRow}>
-            {TABS.map((tab) => {
-              const active = activeTab === tab.key;
+            {TAB_KEYS.map((tabKey) => {
+              const active = activeTab === tabKey;
               const count =
-                tab.key === "adapter"
+                tabKey === "adapter"
                   ? 2
                   : counts
-                    ? counts[tab.key as keyof typeof counts]
+                    ? counts[tabKey as keyof typeof counts]
                     : undefined;
               return (
                 <Pressable
-                  key={tab.key}
+                  key={tabKey}
                   accessibilityRole="button"
                   onPress={() => {
-                    setActiveTab(tab.key);
+                    setActiveTab(tabKey);
                     setSelectedItem(null);
                   }}
                   style={[styles.tab, active && styles.tabActive]}
                 >
-                  <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                    {tab.label}
+                  <Text
+                    accessibilityLanguage={locale}
+                    style={[styles.tabText, active && styles.tabTextActive]}
+                  >
+                    {t(`library.tabs.${tabKey}` as const)}
                     {typeof count === "number" ? ` (${count})` : ""}
                   </Text>
                 </Pressable>
@@ -446,7 +523,9 @@ export function createLibraryComponents(client: PluginClientContext) {
           {showList ? (
             <ScrollView style={styles.listPane} contentContainerStyle={styles.listContent}>
               {filteredItems.length === 0 ? (
-                <Text style={styles.emptyText}>No matching items.</Text>
+                <Text accessibilityLanguage={locale} style={styles.emptyText}>
+                  {t("library.noMatchingItems")}
+                </Text>
               ) : (
                 filteredItems.map((item) => {
                   const isSelected = effectiveSelected?.id === item.id;
@@ -461,10 +540,12 @@ export function createLibraryComponents(client: PluginClientContext) {
                         <Text style={styles.cardTitle} numberOfLines={1}>
                           {item.title}
                         </Text>
-                        <Text style={styles.cardCat}>{item.category}</Text>
+                        <Text accessibilityLanguage={locale} style={styles.cardCat}>
+                          {localizedCategory(item.category)}
+                        </Text>
                       </View>
-                      <Text style={styles.cardDesc} numberOfLines={2}>
-                        {item.description}
+                      <Text accessibilityLanguage={locale} style={styles.cardDesc} numberOfLines={2}>
+                        {localizedDescription(item)}
                       </Text>
                     </Pressable>
                   );
@@ -485,8 +566,11 @@ export function createLibraryComponents(client: PluginClientContext) {
                           onPress={() => setSelectedItem(null)}
                           style={{ marginBottom: 4 }}
                         >
-                          <Text style={{ color: theme.colors.accent, fontSize: 13 }}>
-                            ← Back to list
+                          <Text
+                            accessibilityLanguage={locale}
+                            style={{ color: theme.colors.accent, fontSize: 13 }}
+                          >
+                            {t("common.backToList")}
                           </Text>
                         </Pressable>
                       ) : null}
@@ -503,8 +587,10 @@ export function createLibraryComponents(client: PluginClientContext) {
                         style={styles.primaryBtn}
                       >
                         <Icon name="Send" size={13} color={theme.colors.accentForeground} />
-                        <Text style={styles.primaryBtnText}>
-                          {focusedComposer ? "Insert in Composer" : "Copy Invocation"}
+                        <Text accessibilityLanguage={locale} style={styles.primaryBtnText}>
+                          {focusedComposer
+                            ? t("library.insertInComposer")
+                            : t("library.copyInvocation")}
                         </Text>
                       </Pressable>
                       <Pressable
@@ -513,7 +599,9 @@ export function createLibraryComponents(client: PluginClientContext) {
                         style={styles.secondaryBtn}
                       >
                         <Icon name="Copy" size={13} color={theme.colors.foreground} />
-                        <Text style={styles.secondaryBtnText}>Copy</Text>
+                        <Text accessibilityLanguage={locale} style={styles.secondaryBtnText}>
+                          {t("common.copy")}
+                        </Text>
                       </Pressable>
                     </View>
                   </View>
@@ -524,12 +612,16 @@ export function createLibraryComponents(client: PluginClientContext) {
                     ) : detailQuery.data?.content ? (
                       <Markdown>{detailQuery.data.content}</Markdown>
                     ) : (
-                      <Text style={styles.emptyText}>Select an item to preview its content.</Text>
+                      <Text accessibilityLanguage={locale} style={styles.emptyText}>
+                        {t("library.selectToPreview")}
+                      </Text>
                     )}
                   </ScrollView>
                 </>
               ) : (
-                <Text style={styles.emptyText}>Select an item from the list to inspect it.</Text>
+                <Text accessibilityLanguage={locale} style={styles.emptyText}>
+                  {t("library.selectFromList")}
+                </Text>
               )}
             </View>
           ) : null}

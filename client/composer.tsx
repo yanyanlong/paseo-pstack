@@ -7,33 +7,38 @@ import {
   useComposers,
   useRpc,
   useSettings,
+  useTranslation,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, ScrollView, Toggle, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { buildPromptRpc } from "../shared/rpc";
-import { BUDGET_LABELS, POTETO_MODE_METADATA_KEY, pstackSettings } from "../shared/settings";
+import { POTETO_MODE_METADATA_KEY, type PstackBudget, pstackSettings } from "../shared/settings";
 import { LIBRARY_SCREEN_ID, SETTINGS_SCREEN_ID } from "./commands";
+import { messages } from "./i18n";
 
-const QUICK_PLAYBOOKS = [
-  { slug: "bug-fix", label: "Bug fix" },
-  { slug: "feature", label: "Feature" },
-  { slug: "investigation", label: "Investigation" },
-  { slug: "refactoring", label: "Refactoring" },
-  { slug: "babysit", label: "Babysit PR" },
-  { slug: "shipping", label: "Shipping" },
+const QUICK_PLAYBOOK_SLUGS = [
+  "bug-fix",
+  "feature",
+  "investigation",
+  "refactoring",
+  "babysit",
+  "shipping",
 ] as const;
+
+type QuickPlaybookSlug = (typeof QUICK_PLAYBOOK_SLUGS)[number];
 
 function PotetoModeToggle() {
   const composer = useComposer();
   const settings = useSettings(pstackSettings);
+  const { t } = useTranslation(messages);
   const explicitValue = composer.agent.metadata[POTETO_MODE_METADATA_KEY];
   const defaultOn = settings.status === "ready" ? settings.values.defaultPotetoMode : false;
   const isActive = explicitValue === true || (explicitValue === undefined && defaultOn);
 
   return (
     <Toggle
-      title="Poteto Mode"
+      title={t("common.potetoMode")}
       icon="Crown"
       value={isActive}
       onValueChange={async ({ value }) => {
@@ -50,10 +55,11 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
     const settings = useSettings(pstackSettings);
     const buildPrompt = useRpc(buildPromptRpc);
     const toast = useToast();
+    const { t, locale } = useTranslation(messages);
     const [agentComposer] = useComposers(agentId ? { agentId } : { focused: true });
 
-    const budgetLabel =
-      settings.status === "ready" ? BUDGET_LABELS[settings.values.budget] : "large — xhigh reasoning";
+    const budgetKey: PstackBudget = settings.status === "ready" ? settings.values.budget : "large";
+    const budgetLabel = t(`settings.budget.${budgetKey}` as const);
 
     const styles = useMemo(
       () => ({
@@ -121,7 +127,7 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
       [theme],
     );
 
-    async function insertPlaybook(slug: string, label: string) {
+    async function insertPlaybook(slug: QuickPlaybookSlug, label: string) {
       try {
         const built = await buildPrompt({ kind: "playbook", name: slug, userArgs: "" });
         if (agentComposer) {
@@ -129,7 +135,7 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
           close();
           await agentComposer.focus();
         } else {
-          toast.show(`Loaded ${label} playbook`);
+          toast.show(t("composer.loadedPlaybookToast", { label }));
           close();
         }
       } catch (error) {
@@ -140,23 +146,34 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
     return (
       <View style={styles.root}>
         <View>
-          <Text style={styles.title}>Poteto Mode Active</Text>
-          <Text style={styles.subtitle}>Budget: {budgetLabel}</Text>
+          <Text accessibilityLanguage={locale} style={styles.title}>
+            {t("composer.popoverTitle")}
+          </Text>
+          <Text accessibilityLanguage={locale} style={styles.subtitle}>
+            {t("composer.popoverBudget", { budget: budgetLabel })}
+          </Text>
         </View>
-        <Text style={styles.sectionLabel}>Quick-insert Playbook</Text>
+        <Text accessibilityLanguage={locale} style={styles.sectionLabel}>
+          {t("composer.quickInsertLabel")}
+        </Text>
         <ScrollView style={{ flex: 1 }}>
           <View style={styles.grid}>
-            {QUICK_PLAYBOOKS.map((pb) => (
-              <Pressable
-                key={pb.slug}
-                accessibilityRole="button"
-                accessibilityLabel={`Insert ${pb.label} playbook`}
-                onPress={() => void insertPlaybook(pb.slug, pb.label)}
-                style={styles.chip}
-              >
-                <Text style={styles.chipText}>{pb.label}</Text>
-              </Pressable>
-            ))}
+            {QUICK_PLAYBOOK_SLUGS.map((slug) => {
+              const label = t(`composer.quickPlaybooks.${slug}` as const);
+              return (
+                <Pressable
+                  key={slug}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("composer.insertPlaybookA11y", { label })}
+                  onPress={() => void insertPlaybook(slug, label)}
+                  style={styles.chip}
+                >
+                  <Text accessibilityLanguage={locale} style={styles.chipText}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </ScrollView>
         <View style={styles.footerRow}>
@@ -168,7 +185,9 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
             }}
             style={styles.actionBtn}
           >
-            <Text style={styles.actionText}>Library</Text>
+            <Text accessibilityLanguage={locale} style={styles.actionText}>
+              {t("common.library")}
+            </Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -178,7 +197,9 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
             }}
             style={styles.actionBtn}
           >
-            <Text style={styles.actionText}>Settings</Text>
+            <Text accessibilityLanguage={locale} style={styles.actionText}>
+              {t("common.settings")}
+            </Text>
           </Pressable>
           {agentComposer ? (
             <Pressable
@@ -189,7 +210,9 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
               }}
               style={styles.actionBtn}
             >
-              <Text style={styles.actionText}>Turn Off</Text>
+              <Text accessibilityLanguage={locale} style={styles.actionText}>
+                {t("common.turnOff")}
+              </Text>
             </Pressable>
           ) : null}
         </View>
@@ -200,6 +223,7 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
   function PotetoModePill({ agentId, openPopover }: PluginComposerPillItemProps) {
     const metadata = useAgent(agentId, (agent) => agent.metadata);
     const settings = useSettings(pstackSettings);
+    const { t } = useTranslation(messages);
     const explicit = metadata?.[POTETO_MODE_METADATA_KEY];
     const defaultOn = settings.status === "ready" ? settings.values.defaultPotetoMode : false;
     const isActive = explicit === true || (explicit === undefined && defaultOn);
@@ -209,8 +233,8 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
     return (
       <ComposerPill
         icon="Crown"
-        label="Poteto Mode"
-        title="Poteto Mode is active on this agent"
+        label={t("common.potetoMode")}
+        title={t("composer.pillTooltip")}
         onPress={() => openPopover(PotetoModePopover)}
       />
     );
@@ -223,7 +247,7 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
 
   const removePill = client.addComposerPillItem({
     id: "poteto-mode-pill",
-    title: "Poteto Mode",
+    title: messages.message("common.potetoMode"),
     Component: PotetoModePill,
   });
 

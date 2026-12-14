@@ -1,6 +1,7 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginText } from "@getpaseo/plugin/client";
 import { buildPromptRpc, catalogRpc, type PstackItemKind } from "../shared/rpc";
 import { POTETO_MODE_METADATA_KEY } from "../shared/settings";
+import { messages } from "./i18n";
 
 export const LIBRARY_SCREEN_ID = "library";
 export const SETTINGS_SCREEN_ID = "pstack";
@@ -8,8 +9,8 @@ export const SETTINGS_SCREEN_ID = "pstack";
 interface DirectSlashSkill {
   name: string;
   skill: string;
-  description: string;
-  argumentHint: string;
+  description: PluginText;
+  argumentHint: PluginText;
   activatePotetoMode?: boolean;
 }
 
@@ -17,117 +18,117 @@ const DIRECT_SLASH_SKILLS: readonly DirectSlashSkill[] = [
   {
     name: "poteto-mode",
     skill: "poteto-mode",
-    description: "Run task with pstack poteto-mode rigor & playbook routing",
-    argumentHint: "[task]",
+    description: messages.message("commands.slash.potetoModeDesc"),
+    argumentHint: messages.message("commands.slash.hintTask"),
     activatePotetoMode: true,
   },
   {
     name: "poteto-help",
     skill: "poteto-help",
-    description: "Find which pstack skill, playbook, or principle fits your task",
-    argumentHint: "[question]",
+    description: messages.message("commands.slash.potetoHelpDesc"),
+    argumentHint: messages.message("commands.slash.hintQuestion"),
   },
   {
     name: "arena",
     skill: "arena",
-    description: "Spawn N parallel candidates across models, pick a base, and graft",
-    argumentHint: "[task]",
+    description: messages.message("commands.slash.arenaDesc"),
+    argumentHint: messages.message("commands.slash.hintTask"),
   },
   {
     name: "interrogate",
     skill: "interrogate",
-    description: "Multi-model adversarial review keeping only run-proven findings",
-    argumentHint: "[scope]",
+    description: messages.message("commands.slash.interrogateDesc"),
+    argumentHint: messages.message("commands.slash.hintScope"),
   },
   {
     name: "swarm",
     skill: "swarm",
-    description: "Fan out parallel workers across independent slices or races",
-    argumentHint: "[task]",
+    description: messages.message("commands.slash.swarmDesc"),
+    argumentHint: messages.message("commands.slash.hintTask"),
   },
   {
     name: "architect",
     skill: "architect",
-    description: "Settle caller usage, types, and module boundaries before coding",
-    argumentHint: "[topic]",
+    description: messages.message("commands.slash.architectDesc"),
+    argumentHint: messages.message("commands.slash.hintTopic"),
   },
   {
     name: "how",
     skill: "how",
-    description: "Walk through how a subsystem works in code",
-    argumentHint: "[question]",
+    description: messages.message("commands.slash.howDesc"),
+    argumentHint: messages.message("commands.slash.hintQuestion"),
   },
   {
     name: "why",
     skill: "why",
-    description: "Trace why something was built this way from commits & PR history",
-    argumentHint: "[question]",
+    description: messages.message("commands.slash.whyDesc"),
+    argumentHint: messages.message("commands.slash.hintQuestion"),
   },
   {
     name: "sharpen",
     skill: "sharpen",
-    description: "Deepen a prompt before running it (rewrites without executing)",
-    argumentHint: "[prompt]",
+    description: messages.message("commands.slash.sharpenDesc"),
+    argumentHint: messages.message("commands.slash.hintPrompt"),
   },
   {
     name: "reframe",
     skill: "reframe",
-    description: "Name an unclear problem with expert terminology & analogies",
-    argumentHint: "[description]",
+    description: messages.message("commands.slash.reframeDesc"),
+    argumentHint: messages.message("commands.slash.hintDescription"),
   },
   {
     name: "in-your-own-words",
     skill: "in-your-own-words",
-    description: "Play back the goal and smallest change before starting work",
-    argumentHint: "[goal]",
+    description: messages.message("commands.slash.inYourOwnWordsDesc"),
+    argumentHint: messages.message("commands.slash.hintGoal"),
   },
   {
     name: "blast-radius",
     skill: "blast-radius",
-    description: "Prove what else a small-looking change could break",
-    argumentHint: "[change]",
+    description: messages.message("commands.slash.blastRadiusDesc"),
+    argumentHint: messages.message("commands.slash.hintChange"),
   },
   {
     name: "no-comments",
     skill: "no-comments",
-    description: "Spawn Comment Sicko and strip unnecessary comments before review",
-    argumentHint: "[scope]",
+    description: messages.message("commands.slash.noCommentsDesc"),
+    argumentHint: messages.message("commands.slash.hintScope"),
   },
   {
     name: "unslop",
     skill: "unslop",
-    description: "Remove AI writing tells from prose or replies",
-    argumentHint: "[target]",
+    description: messages.message("commands.slash.unslopDesc"),
+    argumentHint: messages.message("commands.slash.hintTarget"),
   },
   {
     name: "bro",
     skill: "bro",
-    description: "Restate the last message in plain human language with no jargon",
-    argumentHint: "",
+    description: messages.message("commands.slash.broDesc"),
+    argumentHint: messages.message("commands.slash.hintEmpty"),
   },
   {
     name: "tdd",
     skill: "tdd",
-    description: "Write the failing test first, then implement the minimal fix",
-    argumentHint: "[task]",
+    description: messages.message("commands.slash.tddDesc"),
+    argumentHint: messages.message("commands.slash.hintTask"),
   },
   {
     name: "ketchup",
     skill: "ketchup",
-    description: "Catch up on what changed since your last message and open calls",
-    argumentHint: "",
+    description: messages.message("commands.slash.ketchupDesc"),
+    argumentHint: messages.message("commands.slash.hintEmpty"),
   },
   {
     name: "teach",
     skill: "teach",
-    description: "Explain a change or subsystem diagram by diagram (how + why)",
-    argumentHint: "[topic]",
+    description: messages.message("commands.slash.teachDesc"),
+    argumentHint: messages.message("commands.slash.hintTopic"),
   },
   {
     name: "figure-it-out",
     skill: "figure-it-out",
-    description: "Design a rigorous, auditable playbook when no bundled one fits",
-    argumentHint: "[task]",
+    description: messages.message("commands.slash.figureItOutDesc"),
+    argumentHint: messages.message("commands.slash.hintTask"),
   },
 ];
 
@@ -151,8 +152,8 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
   removers.push(
     client.addSlashCommand({
       name: "pstack",
-      description: "Run any pstack skill/playbook or open the Pstack Library",
-      argumentHint: "[skill | playbook:<name>] [task]",
+      description: messages.message("commands.slash.pstackDesc"),
+      argumentHint: messages.message("commands.slash.pstackHint"),
       context: "agent",
       async onSubmit({ args, agent, rpc, openScreen }) {
         const trimmed = args.trim();
@@ -181,7 +182,6 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
           kind = "principle";
           name = firstToken.slice("principle-".length);
         } else {
-          // Check if firstToken matches a playbook if not a skill
           const cat = await rpc(catalogRpc, { query: firstToken });
           const exactSkill = cat.items.find((i) => i.kind === "skill" && i.name === firstToken);
           const exactPlaybook = cat.items.find(
@@ -200,7 +200,6 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
             kind = "principle";
             name = exactPrinciple.name;
           } else {
-            // Treat entire args as a poteto-mode task
             kind = "skill";
             name = "poteto-mode";
             const built = await rpc(buildPromptRpc, { kind, name, userArgs: trimmed });
@@ -219,8 +218,8 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
   removers.push(
     client.addSlashCommand({
       name: "setup-pstack",
-      description: "Configure pstack reasoning budget and Paseo provider/model roles",
-      argumentHint: "",
+      description: messages.message("commands.slash.setupDesc"),
+      argumentHint: messages.message("commands.slash.hintEmpty"),
       context: "agent",
       onSubmit({ openSettings }) {
         openSettings(SETTINGS_SCREEN_ID);
@@ -242,7 +241,6 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
               await composer.setMetadata({ [POTETO_MODE_METADATA_KEY]: true });
             }
             if (!args.trim()) {
-              // Toggle Poteto Mode on without sending an empty turn
               return;
             }
           }
@@ -262,9 +260,20 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
   removers.push(
     client.addCommandCenterItem({
       id: "open-pstack-library",
-      title: "Open Pstack Library",
+      title: messages.message("commands.openLibrary"),
       icon: "Crown",
-      keywords: ["pstack", "poteto", "playbook", "skill", "principle", "arena", "interrogate"],
+      keywords: [
+        "pstack",
+        "poteto",
+        "playbook",
+        "skill",
+        "principle",
+        "arena",
+        "interrogate",
+        "剧本",
+        "技能库",
+        "工程原则",
+      ],
       context: "global",
       onSelect({ openScreen }) {
         openScreen({ screenId: LIBRARY_SCREEN_ID });
@@ -275,9 +284,18 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
   removers.push(
     client.addCommandCenterItem({
       id: "open-pstack-settings",
-      title: "Configure Pstack Models & Budget",
+      title: messages.message("commands.openSettings"),
       icon: "SlidersHorizontal",
-      keywords: ["pstack", "setup-pstack", "poteto", "models", "budget"],
+      keywords: [
+        "pstack",
+        "setup-pstack",
+        "poteto",
+        "models",
+        "budget",
+        "配置",
+        "模型",
+        "推理预算",
+      ],
       context: "global",
       onSelect({ openSettings }) {
         openSettings(SETTINGS_SCREEN_ID);
@@ -288,9 +306,9 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
   removers.push(
     client.addCommandCenterItem({
       id: "toggle-poteto-mode",
-      title: "Toggle Poteto Mode on Current Agent",
+      title: messages.message("commands.togglePotetoMode"),
       icon: "Crown",
-      keywords: ["pstack", "poteto-mode", "rigor"],
+      keywords: ["pstack", "poteto-mode", "rigor", "模式", "开关"],
       context: "agent",
       async onSelect({ agent, composers }) {
         const current = agent.metadata[POTETO_MODE_METADATA_KEY] === true;

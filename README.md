@@ -18,7 +18,8 @@ A global [Paseo](https://paseo.sh) plugin that brings Cursor's [`pstack`](https:
 - **Global Slash Commands**
   - `/poteto-mode [task]`, `/pstack [skill | playbook:<name>] [task]`, `/setup-pstack`
   - Direct commands: `/poteto-help`, `/arena`, `/interrogate`, `/swarm`, `/architect`, `/how`, `/why`, `/sharpen`, `/reframe`, `/in-your-own-words`, `/blast-radius`, `/no-comments`, `/unslop`, `/bro`, `/tdd`, `/ketchup`, `/teach`, `/figure-it-out`
-- **Pstack Library & Native Settings UI**
+- **Pstack Library & Native Settings UI (English & 简体中文)**
+  - Automatically switches UI, settings labels/hints, slash command descriptions, Command Center items, and toasts between English (`en`) and Simplified Chinese (`zh-CN`) following Paseo's app language.
   - Sidebar **Pstack** screen to browse, search, preview Markdown, and insert any playbook/skill/principle directly into the focused composer.
   - **Settings → Plugins → Pstack** (replacing `/setup-pstack`) to pick reasoning budget (`large` / `medium` / `small`), map single roles and multi-model panels to live Paseo providers/models, auto-fill multi-provider panels in one click, and optionally sync core skills to `~/.agents/skills/`.
 

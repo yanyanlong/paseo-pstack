@@ -60,6 +60,9 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
   targetDir: string;
   installedCount: number;
   totalCount: number;
+  createdCount: number;
+  skippedCount: number;
+  removedCount: number;
   syncedNames: string[];
   message: string;
 } {
@@ -95,6 +98,9 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
       targetDir,
       installedCount: syncedNames.length,
       totalCount: availableSkills.length,
+      createdCount: created,
+      skippedCount: skippedConflicts,
+      removedCount: 0,
       syncedNames,
       message:
         created > 0
@@ -118,6 +124,9 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
       targetDir,
       installedCount: 0,
       totalCount: availableSkills.length,
+      createdCount: 0,
+      skippedCount: 0,
+      removedCount: removed,
       syncedNames: [],
       message: `Removed ${removed} pstack skill symlink(s) from ${targetDir}.`,
     };
@@ -128,6 +137,9 @@ export function manageGlobalSkills(action: "status" | "sync" | "remove"): {
     targetDir,
     installedCount: syncedNames.length,
     totalCount: availableSkills.length,
+    createdCount: 0,
+    skippedCount: 0,
+    removedCount: 0,
     syncedNames,
     message:
       syncedNames.length > 0

@@ -5,6 +5,7 @@ import {
   SETTINGS_SCREEN_ID,
 } from "./client/commands";
 import { registerPstackComposerControls } from "./client/composer";
+import { messages } from "./client/i18n";
 import { createLibraryComponents } from "./client/library-screen";
 import { PstackSettingsScreen } from "./client/settings-screen";
 
@@ -13,19 +14,19 @@ export default function contribute(client: PluginClientContext) {
 
   const removeScreen = client.addScreen({
     id: LIBRARY_SCREEN_ID,
-    title: "Pstack",
+    title: messages.message("common.pluginTitle"),
     Component: PstackLibraryScreen,
   });
 
   const removeSidebar = client.addSidebarHeaderItem({
     id: "pstack-library",
-    title: "Pstack",
+    title: messages.message("common.pluginTitle"),
     Component: PstackSidebarItem,
   });
 
   const removeSettings = client.addSettingsScreen({
     id: SETTINGS_SCREEN_ID,
-    title: "Pstack",
+    title: messages.message("common.settingsTitle"),
     icon: "Crown",
     Component: PstackSettingsScreen,
   });
