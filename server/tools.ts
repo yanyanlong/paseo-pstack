@@ -24,6 +24,17 @@ import {
   resolveRoleSpec,
 } from "./providers";
 
+export const PSTACK_PARENT_META_KEY = "pstack.parentAgentId";
+export const PSTACK_NOTIFY_META_KEY = "pstack.notifyOnFinish";
+export const PSTACK_TITLE_META_KEY = "pstack.workerTitle";
+
+/**
+ * Keep every blocking MCP wait safely below common client/provider MCP deadlines
+ * (Codex 60s, ACP/Go MCP clients 60s–5m) so tool calls never hit context deadline exceeded.
+ */
+const MAX_SAFE_WAIT_MS = 45_000;
+const DEFAULT_SAFE_WAIT_MS = 25_000;
+
 async function readSettingsOrDefault(
   settingsHandle: PluginSettings<typeof PstackSettingsSchema>,
 ): Promise<PstackSettingsValues> {
@@ -46,6 +57,81 @@ function slugifyBranch(raw: string): string {
     .slice(0, 36);
   const suffix = Math.random().toString(36).slice(2, 6);
   return `pstack/${cleaned || "worker"}-${suffix}`;
+}
+
+function clampWaitMs(requestedMs: number | undefined): { effectiveMs: number; clamped: boolean } {
+  const raw = requestedMs ?? DEFAULT_SAFE_WAIT_MS;
+  if (raw > MAX_SAFE_WAIT_MS) {
+    return { effectiveMs: MAX_SAFE_WAIT_MS, clamped: true };
+  }
+  return { effectiveMs: Math.max(1000, raw), clamped: false };
+}
+
+function raceWithSignalAndTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ kind: "value"; value: T } | { kind: "timeout" } | { kind: "aborted" }> {
+  if (signal?.aborted) {
+    return Promise.resolve({ kind: "aborted" });
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (
+      result: { kind: "value"; value: T } | { kind: "timeout" } | { kind: "aborted" },
+    ) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const onAbort = () => finish({ kind: "aborted" });
+    const timer = setTimeout(() => finish({ kind: "timeout" }), timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    promise.then(
+      (value) => finish({ kind: "value", value }),
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function readTimelineSummary(
+  paseo: Parameters<AgentToolDefinition["execute"]>[1]["paseo"],
+  agentId: string,
+): Promise<{ lastMessage: string | null; recentActivity: string[] }> {
+  let lastMessage: string | null = null;
+  const recentActivity: string[] = [];
+
+  try {
+    const page = await paseo.agents.ref(agentId).timeline.refetch({
+      direction: "tail",
+      limit: 12,
+    });
+    for (let i = page.entries.length - 1; i >= 0; i--) {
+      const item = page.entries[i]?.item as
+        | { type?: string; text?: string; name?: string; status?: string }
+        | undefined;
+      if (!item) continue;
+      if (!lastMessage && item.type === "assistant_message" && typeof item.text === "string") {
+        lastMessage = item.text;
+      }
+      if (recentActivity.length < 3 && item.type === "tool_call" && typeof item.name === "string") {
+        recentActivity.push(`${item.name}${item.status ? ` (${item.status})` : ""}`);
+      }
+    }
+  } catch {
+    // timeline read is best-effort
+  }
+
+  return { lastMessage, recentActivity: recentActivity.reverse() };
 }
 
 export function createPstackAgentTools(
@@ -188,7 +274,7 @@ export function createPstackAgentTools(
     name: "pstack_spawn_worker",
     title: "Spawn pstack worker agent",
     description:
-      "Spawn a Paseo child worker agent for pstack workflows (poteto-agent delegate, comment-sicko reviewer, arena candidate, interrogate adversary, or swarm worker). Automatically prepends worker.md, persona rules, and Paseo harness adapter, resolves the role's configured Paseo provider/model, and supports optional Git worktree isolation.",
+      "Spawn a Paseo child worker agent for pstack workflows (poteto-agent delegate, comment-sicko reviewer, arena candidate, interrogate adversary, or swarm worker). Automatically prepends worker.md, persona rules, and Paseo harness adapter, resolves the role's configured Paseo provider/model or Agent Profile, supports optional Git worktree isolation, and notifies this agent automatically when the worker finishes (notifyOnFinish=true by default).",
     input: z.object({
       title: z.string().min(1).max(120).describe("Short human-readable worker title"),
       goal: z.string().min(1).describe("The operator's goal for this run"),
@@ -224,7 +310,7 @@ export function createPstackAgentTools(
         .string()
         .optional()
         .describe(
-          "Optional explicit Paseo provider/model override (e.g. 'codex/gpt-5.4' or 'inherit-parent'). Overrides role config.",
+          "Optional explicit Paseo provider/model or profile:<id> override (e.g. 'codex/gpt-5.4', 'profile:my-prof', or 'inherit-parent'). Overrides role config.",
         ),
       isolation: z
         .enum(["workspace", "worktree"])
@@ -244,23 +330,32 @@ export function createPstackAgentTools(
         .string()
         .optional()
         .describe("Optional file pointers or prior attempt summary"),
+      notifyOnFinish: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "When true (default), Paseo automatically wakes this parent agent with a completion summary when the worker finishes its turn, so you do not need to block or poll.",
+        ),
       wait: z
         .boolean()
         .optional()
         .default(false)
         .describe(
-          "If true, waits for the worker's initial turn to complete (up to timeoutMs). Keep false to fan out N workers in parallel, then call pstack_check_workers.",
+          "Keep false (recommended) to fan out in parallel and receive automatic finish notifications. If true, waits for at most 45s to stay safely within MCP tool timeouts.",
         ),
       timeoutMs: z
         .number()
         .int()
-        .min(5000)
-        .max(540000)
+        .min(1000)
+        .max(600000)
         .optional()
-        .default(300000)
-        .describe("Wait timeout in milliseconds when wait=true"),
+        .default(DEFAULT_SAFE_WAIT_MS)
+        .describe(
+          "Requested wait slice in milliseconds when wait=true (clamped to 45000ms max to prevent MCP deadline errors).",
+        ),
     }),
-    async execute(input, { agent, paseo }) {
+    async execute(input, { agent, paseo, signal }) {
       const settings = await readSettingsOrDefault(settingsHandle);
       const configuredSpec =
         input.providerModel?.trim() || resolveRoleSpec(settings, input.role, input.seatIndex);
@@ -288,6 +383,9 @@ export function createPstackAgentTools(
         [POTETO_MODE_METADATA_KEY]: input.persona === "poteto-agent",
         "pstack.workerRole": input.role,
         "pstack.workerPersona": input.persona,
+        [PSTACK_TITLE_META_KEY]: input.title,
+        [PSTACK_PARENT_META_KEY]: agent.id,
+        [PSTACK_NOTIFY_META_KEY]: Boolean(input.notifyOnFinish && !input.wait),
         ...(resolved.profileName ? { "pstack.workerProfile": resolved.profileName } : {}),
       };
 
@@ -324,12 +422,34 @@ export function createPstackAgentTools(
       let status: string = created.status ?? "running";
       let lastMessage: string | null = null;
       let errorMessage: string | null = null;
+      let timedOutSlice = false;
 
       if (input.wait) {
-        const waited = await created.waitForFinish(input.timeoutMs);
-        status = waited.status;
-        lastMessage = waited.lastMessage ?? null;
-        errorMessage = waited.error ?? null;
+        const { effectiveMs } = clampWaitMs(input.timeoutMs);
+        const raced = await raceWithSignalAndTimeout(
+          created.waitForFinish(effectiveMs),
+          effectiveMs + 2000,
+          signal,
+        );
+        if (raced.kind === "value") {
+          status = raced.value.status;
+          lastMessage = raced.value.lastMessage ?? null;
+          errorMessage = raced.value.error ?? null;
+          if (status === "timeout") {
+            timedOutSlice = true;
+            status = "running";
+          }
+        } else {
+          timedOutSlice = true;
+          status = "running";
+        }
+
+        if (timedOutSlice && input.notifyOnFinish) {
+          // Turn on auto-notify since the short wait slice ended while the worker is still running.
+          void created
+            .setMetadata({ [PSTACK_NOTIFY_META_KEY]: true })
+            .catch(() => {});
+        }
       }
 
       const summaryLines = [
@@ -341,6 +461,15 @@ export function createPstackAgentTools(
         `- persona: ${input.persona} | role: ${input.role} | isolation: ${input.isolation}`,
         `- status: ${status}`,
       ];
+      if (!input.wait && input.notifyOnFinish) {
+        summaryLines.push(
+          `- completion: automatic notification enabled — end your turn after spawning all workers and you will be woken when they finish, or call pstack_check_workers({ agentIds: [...], wait: false }) for an instant status check.`,
+        );
+      } else if (timedOutSlice) {
+        summaryLines.push(
+          `- note: still running after the safe wait slice; automatic completion notification is enabled so you can end your turn without polling.`,
+        );
+      }
       if (errorMessage) summaryLines.push(`- error: ${errorMessage}`);
       if (lastMessage) summaryLines.push(``, `## Worker Output`, lastMessage);
 
@@ -357,6 +486,8 @@ export function createPstackAgentTools(
           role: input.role,
           isolation: input.isolation,
           status,
+          stillRunning: timedOutSlice || status === "running" || status === "initializing",
+          notifyOnFinish: Boolean(input.notifyOnFinish),
           lastMessage,
           error: errorMessage,
         },
@@ -368,58 +499,89 @@ export function createPstackAgentTools(
     name: "pstack_check_workers",
     title: "Check or wait on pstack workers",
     description:
-      "Check status and collect the latest output from one or more Paseo worker agents spawned by pstack_spawn_worker. Set wait=true to wait for all listed workers in parallel.",
+      "Inspect status, pending permissions, recent activity, and latest output of Paseo worker agents spawned by pstack_spawn_worker. Prefer wait=false for instant snapshots (workers notify this agent automatically on completion). If wait=true, waits for a safe bounded slice (max 45s per call) so MCP tool calls never time out.",
     input: z.object({
       agentIds: z.array(z.string().min(1)).min(1).max(20).describe("Worker agent IDs to inspect"),
       wait: z
         .boolean()
         .optional()
         .default(false)
-        .describe("When true, waits for each worker's active turn to finish in parallel"),
+        .describe(
+          "When true, waits up to a safe slice (max 45s) for currently running workers before returning their snapshot. Prefer wait=false or letting automatic completion notifications wake you.",
+        ),
       timeoutMs: z
         .number()
         .int()
-        .min(5000)
-        .max(540000)
+        .min(1000)
+        .max(600000)
         .optional()
-        .default(300000)
-        .describe("Per-worker wait timeout in milliseconds when wait=true"),
+        .default(DEFAULT_SAFE_WAIT_MS)
+        .describe(
+          "Wait slice in milliseconds when wait=true (automatically clamped to 45000ms max to prevent MCP tool timeouts).",
+        ),
     }),
-    async execute({ agentIds, wait, timeoutMs }, { paseo }) {
+    async execute({ agentIds, wait, timeoutMs }, { paseo, signal }) {
+      const { effectiveMs, clamped } = clampWaitMs(timeoutMs);
+
       const results = await Promise.all(
         agentIds.map(async (agentId) => {
           const handle = paseo.agents.ref(agentId);
           try {
-            if (wait) {
-              const waited = await handle.waitForFinish(timeoutMs);
-              const refreshed = await handle.refresh().catch(() => null);
-              return {
-                agentId,
-                title: refreshed?.agent?.title ?? null,
-                cwd: refreshed?.agent?.cwd ?? handle.cwd,
-                provider: refreshed?.agent?.runtimeInfo?.provider ?? null,
-                model: refreshed?.agent?.runtimeInfo?.model ?? null,
-                status: waited.status,
-                lastMessage: waited.lastMessage ?? null,
-                error: waited.error ?? null,
-              };
+            // 1. Always read current snapshot first so already-settled / permission-blocked workers never block.
+            let refreshed = await handle.refresh().catch(() => null);
+            let snap = refreshed?.agent ?? null;
+            let status: string = snap?.status ?? handle.status ?? "unknown";
+            let lastMessage: string | null = null;
+            let errorMessage: string | null = snap?.lastError ?? null;
+            let pendingPermissionCount = snap?.pendingPermissions?.length ?? 0;
+            let timedOutSlice = false;
+
+            const isActivelyRunning =
+              (status === "running" || status === "initializing") && pendingPermissionCount === 0;
+
+            // 2. Only wait when requested AND the worker is actively running (not already idle/error/permission).
+            if (wait && isActivelyRunning && !signal.aborted) {
+              const raced = await raceWithSignalAndTimeout(
+                handle.waitForFinish(effectiveMs),
+                effectiveMs + 2000,
+                signal,
+              );
+
+              if (raced.kind === "value") {
+                const waited = raced.value;
+                if (waited.status === "timeout") {
+                  timedOutSlice = true;
+                } else {
+                  status = waited.status;
+                }
+                if (waited.lastMessage) lastMessage = waited.lastMessage;
+                if (waited.error) errorMessage = waited.error;
+              } else {
+                timedOutSlice = true;
+              }
+
+              refreshed = await handle.refresh().catch(() => refreshed);
+              snap = refreshed?.agent ?? snap;
+              if (snap?.status) {
+                status = snap.status;
+              }
+              pendingPermissionCount = snap?.pendingPermissions?.length ?? pendingPermissionCount;
+              if (!errorMessage && snap?.lastError) {
+                errorMessage = snap.lastError;
+              }
             }
 
-            const refreshed = await handle.refresh();
-            const snap = refreshed?.agent;
-            let lastMessage: string | null = null;
-            try {
-              const page = await handle.timeline.refetch({ direction: "tail", limit: 10 });
-              for (let i = page.entries.length - 1; i >= 0; i--) {
-                const item = page.entries[i]?.item as { type?: string; text?: string } | undefined;
-                if (item?.type === "assistant_message" && typeof item.text === "string") {
-                  lastMessage = item.text;
-                  break;
-                }
-              }
-            } catch {
-              // timeline read optional
+            // 3. Read recent timeline activity & fallback lastMessage when needed.
+            const timeline = await readTimelineSummary(paseo, agentId);
+            if (!lastMessage && timeline.lastMessage) {
+              lastMessage = timeline.lastMessage;
             }
+
+            const done =
+              pendingPermissionCount === 0 &&
+              status !== "running" &&
+              status !== "initializing" &&
+              !timedOutSlice;
 
             return {
               agentId,
@@ -427,9 +589,12 @@ export function createPstackAgentTools(
               cwd: snap?.cwd ?? handle.cwd,
               provider: snap?.runtimeInfo?.provider ?? null,
               model: snap?.runtimeInfo?.model ?? null,
-              status: snap?.status ?? handle.status ?? "unknown",
+              status: pendingPermissionCount > 0 ? "waiting_permission" : status,
+              done,
+              pendingPermissions: pendingPermissionCount,
+              recentActivity: timeline.recentActivity,
               lastMessage,
-              error: snap?.lastError ?? null,
+              error: errorMessage,
             };
           } catch (error) {
             return {
@@ -439,6 +604,9 @@ export function createPstackAgentTools(
               provider: null,
               model: null,
               status: "error",
+              done: true,
+              pendingPermissions: 0,
+              recentActivity: [] as string[],
               lastMessage: null,
               error: error instanceof Error ? error.message : String(error),
             };
@@ -446,20 +614,52 @@ export function createPstackAgentTools(
         }),
       );
 
+      const stillRunningIds = results.filter((r) => !r.done).map((r) => r.agentId);
+      const allDone = stillRunningIds.length === 0;
+
+      const headerNotes: string[] = [];
+      if (wait && clamped) {
+        headerNotes.push(
+          `Note: requested timeoutMs=${timeoutMs} was capped to ${effectiveMs}ms to stay safely within MCP tool-call deadlines.`,
+        );
+      }
+      if (!allDone) {
+        headerNotes.push(
+          `Workers still in progress (${stillRunningIds.length}/${results.length}): ${stillRunningIds.join(", ")}. End your turn to be notified automatically when they finish, or re-check later with wait=false.`,
+        );
+      }
+
       const sections = results.map((r) => {
         const header = `### Worker ${r.agentId}${r.title ? ` (${r.title})` : ""}`;
-        const meta = `Status: ${r.status} | Provider: ${r.provider ?? "?"}/${r.model ?? "?"} | CWD: ${r.cwd ?? "?"}`;
+        const meta = `Status: ${r.status} | Done: ${r.done} | Provider: ${r.provider ?? "?"}/${r.model ?? "?"} | CWD: ${r.cwd ?? "?"}`;
+        const extras: string[] = [];
+        if (r.pendingPermissions > 0) {
+          extras.push(
+            `Pending permissions: ${r.pendingPermissions} (worker is paused waiting for approval)`,
+          );
+        }
+        if (!r.done && r.recentActivity.length > 0) {
+          extras.push(`Recent activity: ${r.recentActivity.join(" -> ")}`);
+        }
         const body = r.error
           ? `Error: ${r.error}`
           : r.lastMessage
             ? r.lastMessage
             : "(no assistant message yet)";
-        return [header, meta, "", body].join("\n");
+        return [header, meta, ...extras, "", body].join("\n");
       });
 
+      const textParts = headerNotes.length > 0 ? [headerNotes.join("\n"), "", ...sections] : sections;
+
       return {
-        text: sections.join("\n\n---\n\n"),
-        structuredContent: { workers: results },
+        text: textParts.join("\n\n---\n\n"),
+        structuredContent: {
+          allDone,
+          stillRunningIds,
+          effectiveWaitMs: wait ? effectiveMs : 0,
+          clampedTimeout: wait && clamped,
+          workers: results,
+        },
       };
     },
   });

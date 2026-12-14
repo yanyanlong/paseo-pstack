@@ -24,7 +24,7 @@ pstack skills use Cursor names. Inside Paseo, read this adapter once per session
 | `readonly: true` | Pass `readonly: true` to `pstack_spawn_worker`. It instructs the worker not to edit files; verify with `git status` afterward. |
 | `environment: "cloud"` / isolated candidate directory | Pass `isolation: "worktree"` (with optional `baseBranch`) to `pstack_spawn_worker`. Paseo creates a real Git worktree workspace for the worker so parallel candidates never collide on shared state. |
 | `environment: "local"` | `isolation: "workspace"` (default). Runs in the caller's workspace directory. |
-| `run_in_background: true` | Default in `pstack_spawn_worker` (`wait: false`). Spawn all N workers first, then call `pstack_check_workers({ agentIds: [...], wait: true })` to collect results. |
+| `run_in_background: true` | Default in `pstack_spawn_worker` (`wait: false`, `notifyOnFinish: true`). Spawn all N workers first, then end your turn to receive automatic completion notifications as each worker finishes (recommended — never times out!), or call `pstack_check_workers({ agentIds: [...], wait: false })` for an instant snapshot. Avoid long blocking waits; `wait: true` is automatically capped to 45s per call to stay safely within MCP tool deadlines. |
 | `resume` | Spawn a fresh worker with the original brief, later directives, and prior worker report/branch (matching poteto-mode's "Fresh subagents by default"). Or send a follow-up to the existing Paseo agent via `paseo` if its uncommitted state must be preserved. |
 | `file_attachments` | Pass file paths inside the worker brief. |
 

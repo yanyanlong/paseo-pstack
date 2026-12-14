@@ -10,7 +10,7 @@ export function buildAwarenessSystemPrompt(settings: PstackSettingsValues): stri
     `- Use \`pstack_catalog\` to browse/search all 22 playbooks, 36 craft skills (poteto-mode, arena, interrogate, swarm, architect, how, why, sharpen, reframe, blast-radius, no-comments, unslop, tdd, etc.), and 24 engineering principles.`,
     `- Use \`pstack_read\` to load any skill, playbook, principle, persona, or the Paseo harness adapter (\`kind: "adapter"\`, \`name: "paseo"\`).`,
     `- Use \`pstack_config\` to inspect the active reasoning budget (${settings.budget}) and per-role Paseo provider/model mappings.`,
-    `- Use \`pstack_spawn_worker\` and \`pstack_check_workers\` to spawn multi-provider Paseo delegates (\`poteto-agent\`, \`comment-sicko\`, \`arena\`, \`interrogate\`, \`swarm\`), optionally isolated in Git worktrees.`,
+    `- Use \`pstack_spawn_worker\` and \`pstack_check_workers\` to spawn multi-provider Paseo delegates (\`poteto-agent\`, \`comment-sicko\`, \`arena\`, \`interrogate\`, \`swarm\`), optionally isolated in Git worktrees. Workers notify you automatically when they finish (\`notifyOnFinish: true\` by default) — end your turn after fanning out workers instead of blocking in long waits, or call \`pstack_check_workers({ agentIds, wait: false })\` for an instant snapshot.`,
     `- When the user invokes a pstack skill or asks for poteto-mode rigor, read the Paseo adapter (${paths.adapterPath}) and the relevant skill/playbook before acting.`,
   ].join("\n");
 }

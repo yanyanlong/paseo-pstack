@@ -26,11 +26,19 @@ import {
   buildAwarenessSystemPrompt,
 } from "./server/prompts";
 import { discoverProviderCatalog } from "./server/providers";
-import { createPstackAgentTools } from "./server/tools";
+import {
+  createPstackAgentTools,
+  PSTACK_NOTIFY_META_KEY,
+  PSTACK_PARENT_META_KEY,
+  PSTACK_TITLE_META_KEY,
+} from "./server/tools";
+
+const MAX_NOTIFY_BODY_CHARS = 4000;
 
 export default function contribute(server: PluginServerContext) {
   const settingsHandle = server.registerSettings(pstackSettings);
   const agentTools = createPstackAgentTools(settingsHandle);
+  const notifiedTurnKeys = new Set<string>();
 
   // Warm the catalog on startup so any missing corpus error surfaces immediately in plugin logs.
   const initialCatalog = loadPstackCatalog(true);
@@ -118,7 +126,83 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
+  // Automatically wake parent agents when a spawned pstack worker completes its turn,
+  // eliminating the need for long-blocking MCP wait calls that hit client deadlines.
+  const removeTurnAfterHook = server.addHook("agent.turn.after", async (event, { paseo }) => {
+    const worker = event.agent;
+    if (worker.metadata[PSTACK_NOTIFY_META_KEY] !== true) return;
+
+    const parentAgentId = worker.metadata[PSTACK_PARENT_META_KEY];
+    if (typeof parentAgentId !== "string" || !parentAgentId.trim()) return;
+
+    const dedupeKey = `${worker.id}:${event.turnId ?? "latest"}`;
+    if (notifiedTurnKeys.has(dedupeKey)) return;
+    notifiedTurnKeys.add(dedupeKey);
+    if (notifiedTurnKeys.size > 500) {
+      const oldest = notifiedTurnKeys.values().next().value;
+      if (oldest) notifiedTurnKeys.delete(oldest);
+    }
+
+    const workerRef = paseo.agents.ref(worker.id);
+    // Clear the one-shot notification flag so subsequent manual turns don't re-notify unexpectedly.
+    void workerRef.setMetadata({ [PSTACK_NOTIFY_META_KEY]: false }).catch(() => {});
+
+    let outputText = "";
+    try {
+      const page = await workerRef.timeline.refetch({
+        direction: "tail",
+        limit: 1,
+        wholeTurns: true,
+      });
+      const turnEntries = event.turnId
+        ? page.entries.filter((entry) => entry.turnId === event.turnId)
+        : page.entries;
+      const chunks: string[] = [];
+      for (const entry of turnEntries) {
+        const item = entry.item as { type?: string; text?: string } | undefined;
+        if (item?.type === "assistant_message" && typeof item.text === "string" && item.text.trim()) {
+          chunks.push(item.text.trim());
+        }
+      }
+      outputText = chunks.join("\n\n");
+    } catch (error) {
+      console.error("[paseo-pstack] Failed reading finished worker timeline:", error);
+    }
+
+    const title =
+      typeof worker.metadata[PSTACK_TITLE_META_KEY] === "string"
+        ? worker.metadata[PSTACK_TITLE_META_KEY]
+        : worker.title ?? worker.id;
+    const outcomeKind = event.outcome.kind;
+    const truncated = outputText.length > MAX_NOTIFY_BODY_CHARS;
+    const preview = truncated
+      ? `${outputText.slice(0, MAX_NOTIFY_BODY_CHARS)}\n\n…(truncated; call pstack_check_workers({ agentIds: ["${worker.id}"], wait: false }) for full output)`
+      : outputText || "(no assistant message recorded)";
+
+    const message = [
+      `[pstack worker ${outcomeKind}] "${title}" (${worker.id})`,
+      `Provider: ${worker.provider} | CWD: ${worker.cwd}`,
+      ``,
+      preview,
+    ].join("\n");
+
+    const parentRef = paseo.agents.ref(parentAgentId);
+    try {
+      await parentRef.send(message, { activeTurnBehavior: "queue" });
+    } catch {
+      try {
+        await parentRef.send(message);
+      } catch (sendError) {
+        console.error(
+          `[paseo-pstack] Failed notifying parent agent ${parentAgentId} for worker ${worker.id}:`,
+          sendError,
+        );
+      }
+    }
+  });
+
   return () => {
+    removeTurnAfterHook();
     removeOpenHook();
   };
 }
