@@ -128,7 +128,7 @@ export function createLibraryComponents(client: PluginClientContext) {
     function localizedDescription(item: PstackCatalogItem): string {
       if (item.kind === "playbook" && isChineseLocale(locale) && KNOWN_PLAYBOOK_DESC_KEYS.has(item.name)) {
         return t(
-          `library.playbookDescriptions.${item.name}` as "library.playbookDescriptions.bug-fix",
+          `library.playbookDescriptions.pb_${item.name}` as "library.playbookDescriptions.pb_bug-fix",
         );
       }
       return item.description;
