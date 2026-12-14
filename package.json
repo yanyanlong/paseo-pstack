@@ -1,0 +1,38 @@
+{
+  "name": "paseo-pstack",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Paseo global plugin porting Cursor's pstack engineering workflow system (poteto-mode, playbooks, principles, skills, and multi-provider worker orchestration).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yanyanlong/paseo-pstack.git"
+  },
+  "homepage": "https://github.com/yanyanlong/paseo-pstack",
+  "license": "MIT",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/",
+    "assets/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.21.1",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^20.9.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}

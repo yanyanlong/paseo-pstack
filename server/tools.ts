@@ -1,0 +1,455 @@
+import { defineAgentTool, type AgentToolDefinition, type PluginSettings } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import { PstackItemKindSchema } from "../shared/rpc";
+import {
+  DEFAULT_PSTACK_SETTINGS,
+  POTETO_MODE_METADATA_KEY,
+  PSTACK_PERSONA_LABEL,
+  PSTACK_ROLE_LABEL,
+  PSTACK_WORKER_LABEL,
+  type PstackSettingsSchema,
+  type PstackSettingsValues,
+} from "../shared/settings";
+import {
+  getSpecialPaths,
+  queryPstackCatalog,
+  readPstackItem,
+} from "./corpus";
+import { buildWorkerKickoffPrompt } from "./prompts";
+import {
+  budgetEffortHint,
+  discoverProviders,
+  formatRoleModelSummary,
+  resolveEffectiveProviderSpec,
+  resolveRoleSpec,
+} from "./providers";
+
+async function readSettingsOrDefault(
+  settingsHandle: PluginSettings<typeof PstackSettingsSchema>,
+): Promise<PstackSettingsValues> {
+  try {
+    const state = await settingsHandle.read();
+    if (state.status === "ready") {
+      return state.values;
+    }
+  } catch {
+    // fallback to defaults
+  }
+  return DEFAULT_PSTACK_SETTINGS;
+}
+
+function slugifyBranch(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36);
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `pstack/${cleaned || "worker"}-${suffix}`;
+}
+
+export function createPstackAgentTools(
+  settingsHandle: PluginSettings<typeof PstackSettingsSchema>,
+): AgentToolDefinition[] {
+  const pstackCatalogTool = defineAgentTool({
+    name: "pstack_catalog",
+    title: "Browse pstack catalog",
+    description:
+      "List or search bundled pstack playbooks (22), craft skills (36), engineering principles (24), subagent personas (2), guides, and the Paseo harness adapter.",
+    input: z.object({
+      kind: PstackItemKindSchema.optional().describe(
+        "Filter by kind: playbook, skill, principle, persona, guide, adapter, or worker",
+      ),
+      query: z
+        .string()
+        .optional()
+        .describe("Optional search keyword matched against name, title, category, and description"),
+    }),
+    async execute({ kind, query }) {
+      const result = queryPstackCatalog({ kind, query });
+      const settings = await readSettingsOrDefault(settingsHandle);
+      const lines = [
+        `pstack v${result.version} (${result.rootPath})`,
+        `Totals: ${result.counts.playbook} playbooks, ${result.counts.skill} skills, ${result.counts.principle} principles, ${result.counts.persona} personas, ${result.counts.guide} guides`,
+        `Active budget: ${settings.budget} (${budgetEffortHint(settings.budget)})`,
+        `Matching items (${result.items.length}):`,
+        ...result.items.map(
+          (item) => `- [${item.kind}] ${item.name} (${item.category}): ${item.description}`,
+        ),
+      ];
+      return {
+        text: lines.join("\n"),
+        structuredContent: {
+          rootPath: result.rootPath,
+          version: result.version,
+          counts: result.counts,
+          items: result.items,
+        },
+      };
+    },
+  });
+
+  const pstackReadTool = defineAgentTool({
+    name: "pstack_read",
+    title: "Read pstack item",
+    description:
+      "Read the full markdown content and absolute local path of a pstack skill, playbook, principle, subagent persona, worker.md contract, guide, or the Paseo harness adapter.",
+    input: z.object({
+      kind: PstackItemKindSchema.describe(
+        "Item kind: playbook, skill, principle, persona, guide, adapter, or worker",
+      ),
+      name: z
+        .string()
+        .min(1)
+        .describe(
+          "Item slug (e.g. 'poteto-mode', 'bug-fix', 'laziness-protocol', 'poteto-agent', 'comment-sicko', 'paseo', 'worker')",
+        ),
+    }),
+    async execute({ kind, name }) {
+      const { item, content } = readPstackItem(kind, name);
+      return {
+        text: `# ${item.title} (${item.kind}: ${item.name})\nPath: ${item.absolutePath}\n\n${content}`,
+        structuredContent: {
+          item,
+          content,
+        },
+      };
+    },
+  });
+
+  const pstackConfigTool = defineAgentTool({
+    name: "pstack_config",
+    title: "Inspect pstack model config",
+    description:
+      "Read the active Paseo pstack configuration (reasoning budget, per-role provider/model assignments) and optionally list live available Paseo providers and models.",
+    input: z.object({
+      includeProviders: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("When true, also queries live available Paseo providers and their models"),
+    }),
+    async execute({ includeProviders }, { paseo }) {
+      const settings = await readSettingsOrDefault(settingsHandle);
+      const paths = getSpecialPaths();
+      const providers = includeProviders ? await discoverProviders(paseo) : [];
+
+      const lines = [
+        `# Paseo Pstack Configuration`,
+        `PSTACK_ROOT: ${paths.rootPath}`,
+        `Paseo adapter: ${paths.adapterPath}`,
+        `Reasoning budget: ${settings.budget} (${budgetEffortHint(settings.budget)})`,
+        `Default Poteto Mode for new agents: ${settings.defaultPotetoMode}`,
+        ``,
+        `## Role Models`,
+        formatRoleModelSummary(settings),
+      ];
+
+      if (includeProviders) {
+        lines.push(``, `## Live Paseo Providers`);
+        for (const p of providers) {
+          const status = p.available ? "available" : "unavailable";
+          const modelPreview =
+            p.models.length > 0
+              ? p.models
+                  .slice(0, 8)
+                  .map((m) => m.spec)
+                  .join(", ") + (p.models.length > 8 ? ` (+${p.models.length - 8} more)` : "")
+              : "(no models listed)";
+          lines.push(`- ${p.id} (${p.label}) [${status}]: ${modelPreview}`);
+        }
+      }
+
+      return {
+        text: lines.join("\n"),
+        structuredContent: {
+          settings,
+          paths,
+          providers,
+        },
+      };
+    },
+  });
+
+  const pstackSpawnWorkerTool = defineAgentTool({
+    name: "pstack_spawn_worker",
+    title: "Spawn pstack worker agent",
+    description:
+      "Spawn a Paseo child worker agent for pstack workflows (poteto-agent delegate, comment-sicko reviewer, arena candidate, interrogate adversary, or swarm worker). Automatically prepends worker.md, persona rules, and Paseo harness adapter, resolves the role's configured Paseo provider/model, and supports optional Git worktree isolation.",
+    input: z.object({
+      title: z.string().min(1).max(120).describe("Short human-readable worker title"),
+      goal: z.string().min(1).describe("The operator's goal for this run"),
+      task: z.string().min(1).describe("Concrete self-contained task brief for the worker"),
+      persona: z
+        .enum(["poteto-agent", "comment-sicko", "general"])
+        .optional()
+        .default("poteto-agent")
+        .describe("Worker persona wrapper"),
+      role: z
+        .enum([
+          "featureRefactoring",
+          "bugFix",
+          "perfIssue",
+          "hillclimb",
+          "judgmentProse",
+          "swarmWorkers",
+          "arenaRunners",
+          "arenaCrossJudgePool",
+          "interrogateReviewers",
+        ])
+        .optional()
+        .default("featureRefactoring")
+        .describe("pstack role used to look up the configured Paseo provider/model"),
+      seatIndex: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .default(0)
+        .describe("Zero-based panel seat index for arenaRunners / arenaCrossJudgePool / interrogateReviewers"),
+      providerModel: z
+        .string()
+        .optional()
+        .describe(
+          "Optional explicit Paseo provider/model override (e.g. 'codex/gpt-5.4' or 'inherit-parent'). Overrides role config.",
+        ),
+      isolation: z
+        .enum(["workspace", "worktree"])
+        .optional()
+        .default("workspace")
+        .describe("Use 'worktree' for isolated parallel candidates/adversaries in a Git repo"),
+      baseBranch: z
+        .string()
+        .optional()
+        .describe("Optional Git base ref when isolation is 'worktree'"),
+      readonly: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Instructs the worker not to modify repository files"),
+      extraContext: z
+        .string()
+        .optional()
+        .describe("Optional file pointers or prior attempt summary"),
+      wait: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "If true, waits for the worker's initial turn to complete (up to timeoutMs). Keep false to fan out N workers in parallel, then call pstack_check_workers.",
+        ),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(5000)
+        .max(540000)
+        .optional()
+        .default(300000)
+        .describe("Wait timeout in milliseconds when wait=true"),
+    }),
+    async execute(input, { agent, paseo }) {
+      const settings = await readSettingsOrDefault(settingsHandle);
+      const configuredSpec =
+        input.providerModel?.trim() || resolveRoleSpec(settings, input.role, input.seatIndex);
+      const { providerSpec, source } = await resolveEffectiveProviderSpec(
+        paseo,
+        agent.id,
+        agent.provider,
+        configuredSpec,
+      );
+
+      const kickoffPrompt = buildWorkerKickoffPrompt({
+        persona: input.persona,
+        goal: input.goal,
+        task: input.task,
+        readonly: input.readonly,
+        extraContext: input.extraContext,
+      });
+
+      const labels: Record<string, string> = {
+        [PSTACK_WORKER_LABEL]: "true",
+        [PSTACK_ROLE_LABEL]: input.role,
+        [PSTACK_PERSONA_LABEL]: input.persona,
+      };
+      const metadata: Record<string, boolean | string> = {
+        [POTETO_MODE_METADATA_KEY]: input.persona === "poteto-agent",
+        "pstack.workerRole": input.role,
+        "pstack.workerPersona": input.persona,
+      };
+
+      const createOptions = {
+        config: {
+          provider: providerSpec,
+        },
+        cwd: agent.cwd,
+        parent: agent.id,
+        title: input.title,
+        prompt: kickoffPrompt,
+        labels,
+        metadata,
+        ...(input.isolation === "worktree"
+          ? {
+              worktree: {
+                mode: "branch-off" as const,
+                newBranch: slugifyBranch(input.title),
+                ...(input.baseBranch ? { base: input.baseBranch } : {}),
+              },
+            }
+          : {}),
+      };
+
+      const created =
+        input.isolation === "workspace" && agent.workspaceId
+          ? await paseo.workspaces.ref(agent.workspaceId).agents.create(createOptions)
+          : await paseo.agents.create(createOptions);
+
+      let status: string = created.status ?? "running";
+      let lastMessage: string | null = null;
+      let errorMessage: string | null = null;
+
+      if (input.wait) {
+        const waited = await created.waitForFinish(input.timeoutMs);
+        status = waited.status;
+        lastMessage = waited.lastMessage ?? null;
+        errorMessage = waited.error ?? null;
+      }
+
+      const summaryLines = [
+        `Spawned pstack worker "${input.title}"`,
+        `- agentId: ${created.id}`,
+        `- workspaceId: ${created.workspaceId ?? "unknown"}`,
+        `- cwd: ${created.cwd ?? agent.cwd}`,
+        `- provider: ${providerSpec} (${source})`,
+        `- persona: ${input.persona} | role: ${input.role} | isolation: ${input.isolation}`,
+        `- status: ${status}`,
+      ];
+      if (errorMessage) summaryLines.push(`- error: ${errorMessage}`);
+      if (lastMessage) summaryLines.push(``, `## Worker Output`, lastMessage);
+
+      return {
+        text: summaryLines.join("\n"),
+        structuredContent: {
+          agentId: created.id,
+          workspaceId: created.workspaceId,
+          cwd: created.cwd ?? agent.cwd,
+          provider: providerSpec,
+          providerSource: source,
+          persona: input.persona,
+          role: input.role,
+          isolation: input.isolation,
+          status,
+          lastMessage,
+          error: errorMessage,
+        },
+      };
+    },
+  });
+
+  const pstackCheckWorkersTool = defineAgentTool({
+    name: "pstack_check_workers",
+    title: "Check or wait on pstack workers",
+    description:
+      "Check status and collect the latest output from one or more Paseo worker agents spawned by pstack_spawn_worker. Set wait=true to wait for all listed workers in parallel.",
+    input: z.object({
+      agentIds: z.array(z.string().min(1)).min(1).max(20).describe("Worker agent IDs to inspect"),
+      wait: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("When true, waits for each worker's active turn to finish in parallel"),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(5000)
+        .max(540000)
+        .optional()
+        .default(300000)
+        .describe("Per-worker wait timeout in milliseconds when wait=true"),
+    }),
+    async execute({ agentIds, wait, timeoutMs }, { paseo }) {
+      const results = await Promise.all(
+        agentIds.map(async (agentId) => {
+          const handle = paseo.agents.ref(agentId);
+          try {
+            if (wait) {
+              const waited = await handle.waitForFinish(timeoutMs);
+              const refreshed = await handle.refresh().catch(() => null);
+              return {
+                agentId,
+                title: refreshed?.agent?.title ?? null,
+                cwd: refreshed?.agent?.cwd ?? handle.cwd,
+                provider: refreshed?.agent?.runtimeInfo?.provider ?? null,
+                model: refreshed?.agent?.runtimeInfo?.model ?? null,
+                status: waited.status,
+                lastMessage: waited.lastMessage ?? null,
+                error: waited.error ?? null,
+              };
+            }
+
+            const refreshed = await handle.refresh();
+            const snap = refreshed?.agent;
+            let lastMessage: string | null = null;
+            try {
+              const page = await handle.timeline.refetch({ direction: "tail", limit: 10 });
+              for (let i = page.entries.length - 1; i >= 0; i--) {
+                const item = page.entries[i]?.item as { type?: string; text?: string } | undefined;
+                if (item?.type === "assistant_message" && typeof item.text === "string") {
+                  lastMessage = item.text;
+                  break;
+                }
+              }
+            } catch {
+              // timeline read optional
+            }
+
+            return {
+              agentId,
+              title: snap?.title ?? null,
+              cwd: snap?.cwd ?? handle.cwd,
+              provider: snap?.runtimeInfo?.provider ?? null,
+              model: snap?.runtimeInfo?.model ?? null,
+              status: snap?.status ?? handle.status ?? "unknown",
+              lastMessage,
+              error: snap?.lastError ?? null,
+            };
+          } catch (error) {
+            return {
+              agentId,
+              title: null,
+              cwd: null,
+              provider: null,
+              model: null,
+              status: "error",
+              lastMessage: null,
+              error: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }),
+      );
+
+      const sections = results.map((r) => {
+        const header = `### Worker ${r.agentId}${r.title ? ` (${r.title})` : ""}`;
+        const meta = `Status: ${r.status} | Provider: ${r.provider ?? "?"}/${r.model ?? "?"} | CWD: ${r.cwd ?? "?"}`;
+        const body = r.error
+          ? `Error: ${r.error}`
+          : r.lastMessage
+            ? r.lastMessage
+            : "(no assistant message yet)";
+        return [header, meta, "", body].join("\n");
+      });
+
+      return {
+        text: sections.join("\n\n---\n\n"),
+        structuredContent: { workers: results },
+      };
+    },
+  });
+
+  return [
+    pstackCatalogTool,
+    pstackReadTool,
+    pstackConfigTool,
+    pstackSpawnWorkerTool,
+    pstackCheckWorkersTool,
+  ];
+}

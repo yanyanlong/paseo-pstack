@@ -1,0 +1,16 @@
+{
+  "id": "paseo-pstack",
+  "name": "Pstack",
+  "description": "Global poteto-mode workflows, 60 pstack skills (36 craft skills + 24 principles), 22 playbooks, and multi-provider worker orchestration for Paseo.",
+  "icon": "assets/icon.png",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.1"
+  },
+  "translations": {
+    "zh-CN": {
+      "name": "Pstack 工程工作流",
+      "description": "将 Cursor pstack（poteto-mode、22 套 Playbooks、36 项技能、24 条工程原则与多模型并行 Worker 编排）转化为 Paseo 全局可用能力。"
+    }
+  }
+}
