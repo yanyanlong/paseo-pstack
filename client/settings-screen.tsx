@@ -15,7 +15,7 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { providersRpc, syncGlobalSkillsRpc } from "../shared/rpc";
 import {
@@ -28,14 +28,24 @@ import {
   type SingleRoleKey,
 } from "../shared/settings";
 import { messages } from "./i18n";
+import {
+  ModelPickerModal,
+  ModelPickerTrigger,
+  pickCuratedPrimaryModel,
+} from "./model-picker-modal";
 
-export function PstackSettingsScreen({ theme }: PluginSurfaceProps) {
+type PickerTarget =
+  | { kind: "single"; roleKey: SingleRoleKey; title: string; value: string }
+  | { kind: "panel"; panelKey: PanelRoleKey; seatIndex: number; title: string; value: string };
+
+export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(pstackSettings);
   const fetchProviders = useRpc(providersRpc);
   const syncSkills = useRpc(syncGlobalSkillsRpc);
   const toast = useToast();
   const queryClient = useQueryClient();
   const { t, locale } = useTranslation(messages);
+  const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
 
   const providersQuery = useQuery({
     queryKey: ["pstack", "providers"],
@@ -87,47 +97,8 @@ export function PstackSettingsScreen({ theme }: PluginSurfaceProps) {
     },
   });
 
-  const modelOptions = useMemo(() => {
-    const base: { label: string; value: string }[] = [
-      { label: t("settings.inheritParent"), value: "inherit-parent" },
-    ];
-    const seen = new Set<string>(["inherit-parent"]);
-    const providers = providersQuery.data?.providers ?? [];
-
-    for (const provider of providers) {
-      if (!provider.available) continue;
-      if (provider.models.length === 0) {
-        if (!seen.has(provider.id)) {
-          seen.add(provider.id);
-          base.push({
-            label: t("settings.providerDefault", { provider: provider.label }),
-            value: provider.id,
-          });
-        }
-        continue;
-      }
-      for (const model of provider.models) {
-        if (seen.has(model.spec)) continue;
-        seen.add(model.spec);
-        base.push({
-          label: `${provider.label} / ${model.label}`,
-          value: model.spec,
-        });
-      }
-    }
-
-    return base;
-  }, [providersQuery.data, t]);
-
-  function optionsWithCurrent(currentValue: string) {
-    if (modelOptions.some((o) => o.value === currentValue)) {
-      return modelOptions;
-    }
-    return [
-      ...modelOptions,
-      { label: t("settings.savedOption", { value: currentValue }), value: currentValue },
-    ];
-  }
+  const providers = providersQuery.data?.providers ?? [];
+  const profiles = providersQuery.data?.profiles ?? [];
 
   async function savePatch(updater: (prev: PstackSettingsValues) => PstackSettingsValues) {
     if (settings.status !== "ready") return;
@@ -140,11 +111,12 @@ export function PstackSettingsScreen({ theme }: PluginSurfaceProps) {
 
   async function autoFillMultiProviderPanels() {
     if (settings.status !== "ready") return;
-    const available = (providersQuery.data?.providers ?? []).filter((p) => p.available);
+    const available = providers.filter((p) => p.available);
     const picks: string[] = [];
     for (const p of available) {
-      if (p.models.length > 0) {
-        picks.push(p.models[0].spec);
+      const curated = pickCuratedPrimaryModel(p);
+      if (curated) {
+        picks.push(curated.spec);
       } else {
         picks.push(p.id);
       }
@@ -241,7 +213,7 @@ export function PstackSettingsScreen({ theme }: PluginSurfaceProps) {
     });
   }
 
-  const availableCount = (providersQuery.data?.providers ?? []).filter((p) => p.available).length;
+  const availableCount = providers.filter((p) => p.available).length;
   const syncStatusHint = skillSyncQuery.data
     ? skillSyncQuery.data.installedCount > 0
       ? t("settings.skillsSync.statusSynced", {
@@ -312,67 +284,96 @@ export function PstackSettingsScreen({ theme }: PluginSurfaceProps) {
             disabled={settings.saving || providersQuery.isLoading}
             onPress={() => void autoFillMultiProviderPanels()}
           />
-          {SINGLE_ROLE_META.map((role) => (
-            <SettingsSelect
-              key={role.key}
-              label={t(`settings.roles.${role.key}.label` as const)}
-              hint={t(`settings.roles.${role.key}.hint` as const)}
-              value={values.roleModels[role.key]}
-              disabled={settings.saving}
-              options={optionsWithCurrent(values.roleModels[role.key])}
-              onValueChange={(val) => updateSingleRole(role.key, val)}
-            />
-          ))}
+          {SINGLE_ROLE_META.map((role) => {
+            const roleLabel = t(`settings.roles.${role.key}.label` as const);
+            const currentVal = values.roleModels[role.key];
+            return (
+              <SettingsRow
+                key={role.key}
+                label={roleLabel}
+                hint={t(`settings.roles.${role.key}.hint` as const)}
+              >
+                <ModelPickerTrigger
+                  value={currentVal}
+                  providers={providers}
+                  profiles={profiles}
+                  theme={theme}
+                  disabled={settings.saving}
+                  onPress={() =>
+                    setPickerTarget({
+                      kind: "single",
+                      roleKey: role.key,
+                      title: roleLabel,
+                      value: currentVal,
+                    })
+                  }
+                />
+              </SettingsRow>
+            );
+          })}
         </SettingsCard>
       </SettingsSection>
 
       {PANEL_ROLE_META.map((panel) => {
         const seats = values.roleModels[panel.key];
+        const panelLabel = t(`settings.roles.${panel.key}.label` as const);
         return (
-          <SettingsSection
-            key={panel.key}
-            title={t(`settings.roles.${panel.key}.label` as const)}
-          >
+          <SettingsSection key={panel.key} title={panelLabel}>
             <SettingsCard>
               <SettingsRow
                 label={panel.pstackName}
                 hint={t(`settings.roles.${panel.key}.hint` as const)}
               />
-              {seats.map((seatValue, idx) => (
-                <View key={`${panel.key}-${idx}`} style={{ gap: 4 }}>
-                  <SettingsSelect
-                    label={t("settings.panel.seatLabel", { index: idx + 1 })}
-                    value={seatValue}
-                    disabled={settings.saving}
-                    options={optionsWithCurrent(seatValue)}
-                    onValueChange={(val) => updatePanelSeat(panel.key, idx, val)}
-                  />
-                  {seats.length > 1 ? (
+              {seats.map((seatValue, idx) => {
+                const seatLabel = t("settings.panel.seatLabel", { index: idx + 1 });
+                return (
+                  <SettingsRow key={`${panel.key}-${idx}`} label={seatLabel}>
                     <View
                       style={{
-                        paddingHorizontal: 14,
-                        paddingBottom: 8,
-                        alignItems: "flex-end",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                        justifyContent: "flex-end",
                       }}
                     >
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => removePanelSeat(panel.key, idx)}
-                      >
-                        <Text
-                          accessibilityLanguage={locale}
-                          style={{
-                            color: theme.colors.statusDanger,
-                            fontSize: theme.fontSize?.sm ?? 12,
-                          }}
+                      <ModelPickerTrigger
+                        value={seatValue}
+                        providers={providers}
+                        profiles={profiles}
+                        theme={theme}
+                        disabled={settings.saving}
+                        onPress={() =>
+                          setPickerTarget({
+                            kind: "panel",
+                            panelKey: panel.key,
+                            seatIndex: idx,
+                            title: `${panelLabel} · ${seatLabel}`,
+                            value: seatValue,
+                          })
+                        }
+                      />
+                      {seats.length > 1 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => removePanelSeat(panel.key, idx)}
+                          style={{ paddingHorizontal: 6, paddingVertical: 4 }}
                         >
-                          {t("settings.panel.removeSeat", { index: idx + 1 })}
-                        </Text>
-                      </Pressable>
+                          <Text
+                            accessibilityLanguage={locale}
+                            style={{
+                              color: theme.colors.statusDanger,
+                              fontSize: theme.fontSize?.sm ?? 12,
+                            }}
+                          >
+                            {t("settings.panel.removeSeat", { index: idx + 1 })}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
-                  ) : null}
-                </View>
-              ))}
+                  </SettingsRow>
+                );
+              })}
               <SettingsAction
                 label={t("settings.panel.addSeatLabel")}
                 hint={t("settings.panel.addSeatHint")}
@@ -423,6 +424,27 @@ export function PstackSettingsScreen({ theme }: PluginSurfaceProps) {
           />
         </SettingsCard>
       </SettingsSection>
+
+      <ModelPickerModal
+        open={Boolean(pickerTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPickerTarget(null);
+        }}
+        title={pickerTarget?.title}
+        value={pickerTarget?.value ?? "inherit-parent"}
+        providers={providers}
+        profiles={profiles}
+        theme={theme}
+        compact={layout.compact}
+        onSelect={(spec) => {
+          if (!pickerTarget) return;
+          if (pickerTarget.kind === "single") {
+            updateSingleRole(pickerTarget.roleKey, spec);
+          } else {
+            updatePanelSeat(pickerTarget.panelKey, pickerTarget.seatIndex, spec);
+          }
+        }}
+      />
     </View>
   );
 }

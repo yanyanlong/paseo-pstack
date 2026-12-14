@@ -18,9 +18,9 @@ import {
 import { buildWorkerKickoffPrompt } from "./prompts";
 import {
   budgetEffortHint,
-  discoverProviders,
+  discoverProviderCatalog,
   formatRoleModelSummary,
-  resolveEffectiveProviderSpec,
+  resolveEffectiveWorkerConfig,
   resolveRoleSpec,
 } from "./providers";
 
@@ -132,7 +132,9 @@ export function createPstackAgentTools(
     async execute({ includeProviders }, { paseo }) {
       const settings = await readSettingsOrDefault(settingsHandle);
       const paths = getSpecialPaths();
-      const providers = includeProviders ? await discoverProviders(paseo) : [];
+      const catalog = includeProviders
+        ? await discoverProviderCatalog(paseo)
+        : { providers: [], profiles: [] };
 
       const lines = [
         `# Paseo Pstack Configuration`,
@@ -146,9 +148,19 @@ export function createPstackAgentTools(
       ];
 
       if (includeProviders) {
+        if (catalog.profiles.length > 0) {
+          lines.push(``, `## Paseo Agent Profiles`);
+          for (const prof of catalog.profiles) {
+            const target = prof.model ? `${prof.provider}/${prof.model}` : prof.provider;
+            const extras = [prof.thinkingOptionId, prof.modeId].filter(Boolean).join(", ");
+            lines.push(
+              `- profile:${prof.id} (${prof.name}) -> ${target}${extras ? ` [${extras}]` : ""}`,
+            );
+          }
+        }
         lines.push(``, `## Live Paseo Providers`);
-        for (const p of providers) {
-          const status = p.available ? "available" : "unavailable";
+        for (const p of catalog.providers) {
+          const status = p.available ? p.status : `${p.status}${p.error ? `: ${p.error}` : ""}`;
           const modelPreview =
             p.models.length > 0
               ? p.models
@@ -165,7 +177,8 @@ export function createPstackAgentTools(
         structuredContent: {
           settings,
           paths,
-          providers,
+          providers: catalog.providers,
+          profiles: catalog.profiles,
         },
       };
     },
@@ -251,7 +264,7 @@ export function createPstackAgentTools(
       const settings = await readSettingsOrDefault(settingsHandle);
       const configuredSpec =
         input.providerModel?.trim() || resolveRoleSpec(settings, input.role, input.seatIndex);
-      const { providerSpec, source } = await resolveEffectiveProviderSpec(
+      const resolved = await resolveEffectiveWorkerConfig(
         paseo,
         agent.id,
         agent.provider,
@@ -275,11 +288,16 @@ export function createPstackAgentTools(
         [POTETO_MODE_METADATA_KEY]: input.persona === "poteto-agent",
         "pstack.workerRole": input.role,
         "pstack.workerPersona": input.persona,
+        ...(resolved.profileName ? { "pstack.workerProfile": resolved.profileName } : {}),
       };
 
       const createOptions = {
         config: {
-          provider: providerSpec,
+          provider: resolved.providerSpec,
+          ...(resolved.modeId ? { modeId: resolved.modeId } : {}),
+          ...(resolved.thinkingOptionId ? { thinkingOptionId: resolved.thinkingOptionId } : {}),
+          ...(resolved.options ? { options: resolved.options } : {}),
+          ...(resolved.systemPrompt ? { systemPrompt: resolved.systemPrompt } : {}),
         },
         cwd: agent.cwd,
         parent: agent.id,
@@ -319,7 +337,7 @@ export function createPstackAgentTools(
         `- agentId: ${created.id}`,
         `- workspaceId: ${created.workspaceId ?? "unknown"}`,
         `- cwd: ${created.cwd ?? agent.cwd}`,
-        `- provider: ${providerSpec} (${source})`,
+        `- provider: ${resolved.providerSpec} (${resolved.source})`,
         `- persona: ${input.persona} | role: ${input.role} | isolation: ${input.isolation}`,
         `- status: ${status}`,
       ];
@@ -332,8 +350,9 @@ export function createPstackAgentTools(
           agentId: created.id,
           workspaceId: created.workspaceId,
           cwd: created.cwd ?? agent.cwd,
-          provider: providerSpec,
-          providerSource: source,
+          provider: resolved.providerSpec,
+          providerSource: resolved.source,
+          profileName: resolved.profileName ?? null,
           persona: input.persona,
           role: input.role,
           isolation: input.isolation,

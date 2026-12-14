@@ -58,24 +58,53 @@ export const readItemRpc = defineRpc({
   }),
 });
 
+export const ThinkingOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  isDefault: z.boolean().optional(),
+});
+
 export const ProviderModelOptionSchema = z.object({
   id: z.string(),
   label: z.string(),
   spec: z.string(),
+  legacy: z.boolean().optional(),
+  isDefault: z.boolean().optional(),
+  thinkingOptions: z.array(ThinkingOptionSchema).optional(),
 });
 
 export const ProviderSummarySchema = z.object({
   id: z.string(),
   label: z.string(),
   available: z.boolean(),
+  status: z.enum(["ready", "loading", "error", "unavailable"]),
+  error: z.string().optional(),
+  shownModels: z.array(z.string()).optional(),
   models: z.array(ProviderModelOptionSchema),
 });
+
+export const PaseoProfileSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  icon: z.string().optional(),
+  color: z.string().optional(),
+  provider: z.string(),
+  model: z.string().optional(),
+  modeId: z.string().optional(),
+  thinkingOptionId: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+export type ProviderSummary = z.infer<typeof ProviderSummarySchema>;
+export type ProviderModelOption = z.infer<typeof ProviderModelOptionSchema>;
+export type PaseoProfileSummary = z.infer<typeof PaseoProfileSummarySchema>;
 
 export const providersRpc = defineRpc({
   name: "pstack.providers",
   input: z.object({}),
   output: z.object({
     providers: z.array(ProviderSummarySchema),
+    profiles: z.array(PaseoProfileSummarySchema),
   }),
 });
 

@@ -25,7 +25,7 @@ import {
   buildActivePotetoModeSystemPrompt,
   buildAwarenessSystemPrompt,
 } from "./server/prompts";
-import { discoverProviders } from "./server/providers";
+import { discoverProviderCatalog } from "./server/providers";
 import { createPstackAgentTools } from "./server/tools";
 
 export default function contribute(server: PluginServerContext) {
@@ -58,8 +58,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(providersRpc, async (_input, { paseo }) => {
-    const providers = await discoverProviders(paseo);
-    return { providers };
+    return discoverProviderCatalog(paseo);
   });
 
   server.handle(buildPromptRpc, async ({ kind, name, userArgs }) => {
