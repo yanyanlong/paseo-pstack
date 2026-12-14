@@ -2,6 +2,7 @@ import type { PluginClientContext, PluginText } from "@getpaseo/plugin/client";
 import { buildPromptRpc, catalogRpc, type PstackItemKind } from "../shared/rpc";
 import { POTETO_MODE_METADATA_KEY } from "../shared/settings";
 import { messages } from "./i18n";
+import { PotatoIcon } from "./icons";
 
 export const LIBRARY_SCREEN_ID = "library";
 export const SETTINGS_SCREEN_ID = "pstack";
@@ -261,7 +262,7 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
     client.addCommandCenterItem({
       id: "open-pstack-library",
       title: messages.message("commands.openLibrary"),
-      icon: "Crown",
+      icon: PotatoIcon,
       keywords: [
         "pstack",
         "poteto",
@@ -307,7 +308,7 @@ export function registerPstackCommands(client: PluginClientContext): () => void 
     client.addCommandCenterItem({
       id: "toggle-poteto-mode",
       title: messages.message("commands.togglePotetoMode"),
-      icon: "Crown",
+      icon: PotatoIcon,
       keywords: ["pstack", "poteto-mode", "rigor", "模式", "开关"],
       context: "agent",
       async onSelect({ agent, composers }) {

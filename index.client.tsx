@@ -6,6 +6,7 @@ import {
 } from "./client/commands";
 import { registerPstackComposerControls } from "./client/composer";
 import { messages } from "./client/i18n";
+import { PotatoIcon } from "./client/icons";
 import { createLibraryComponents } from "./client/library-screen";
 import { PstackSettingsScreen } from "./client/settings-screen";
 
@@ -27,7 +28,7 @@ export default function contribute(client: PluginClientContext) {
   const removeSettings = client.addSettingsScreen({
     id: SETTINGS_SCREEN_ID,
     title: messages.message("common.settingsTitle"),
-    icon: "Crown",
+    icon: PotatoIcon,
     Component: PstackSettingsScreen,
   });
 

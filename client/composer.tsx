@@ -16,6 +16,7 @@ import { buildPromptRpc } from "../shared/rpc";
 import { POTETO_MODE_METADATA_KEY, type PstackBudget, pstackSettings } from "../shared/settings";
 import { LIBRARY_SCREEN_ID, SETTINGS_SCREEN_ID } from "./commands";
 import { messages } from "./i18n";
+import { PotatoIcon } from "./icons";
 
 const QUICK_PLAYBOOK_SLUGS = [
   "bug-fix",
@@ -39,7 +40,7 @@ function PotetoModeToggle() {
   return (
     <Toggle
       title={t("common.potetoMode")}
-      icon="Crown"
+      icon={PotatoIcon}
       value={isActive}
       onValueChange={async ({ value }) => {
         await composer.setMetadata({
@@ -232,7 +233,7 @@ export function registerPstackComposerControls(client: PluginClientContext): () 
 
     return (
       <ComposerPill
-        icon="Crown"
+        icon={PotatoIcon}
         label={t("common.potetoMode")}
         title={t("composer.pillTooltip")}
         onPress={() => openPopover(PotetoModePopover)}
