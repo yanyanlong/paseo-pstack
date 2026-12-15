@@ -73,15 +73,28 @@ export const ProviderModelOptionSchema = z.object({
   thinkingOptions: z.array(ThinkingOptionSchema).optional(),
 });
 
+export const ProviderModeOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  permissionTier: z.string().optional(),
+  isUnattended: z.boolean().optional(),
+});
+
 export const ProviderSummarySchema = z.object({
   id: z.string(),
   label: z.string(),
   available: z.boolean(),
   status: z.enum(["ready", "loading", "error", "unavailable"]),
   error: z.string().optional(),
+  defaultModeId: z.string().optional(),
+  modes: z.array(ProviderModeOptionSchema).optional(),
   shownModels: z.array(z.string()).optional(),
   models: z.array(ProviderModelOptionSchema),
 });
+
+export type ProviderModeOption = z.infer<typeof ProviderModeOptionSchema>;
 
 export const PaseoProfileSummarySchema = z.object({
   id: z.string(),

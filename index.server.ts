@@ -25,7 +25,12 @@ import {
   buildActivePotetoModeSystemPrompt,
   buildAwarenessSystemPrompt,
 } from "./server/prompts";
-import { discoverProviderCatalog } from "./server/providers";
+import {
+  discoverProviderCatalog,
+  discoverProviders,
+  extractProviderId,
+  resolveProviderModeId,
+} from "./server/providers";
 import {
   createPstackAgentTools,
   PSTACK_NOTIFY_META_KEY,
@@ -75,6 +80,43 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(syncGlobalSkillsRpc, async ({ action }) => {
     return manageGlobalSkills(action);
+  });
+
+  const removeCreateHook = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
+    const settings = await currentSettings();
+    if (!settings.applyModeToNewAgents || settings.defaultPermissionMode === "inherit") {
+      return;
+    }
+
+    const providerId = extractProviderId(request.config.provider);
+    const providers = await discoverProviders(paseo);
+    const provider = providers.find((p) => p.id === providerId);
+    if (!provider || !provider.modes || provider.modes.length === 0) {
+      return;
+    }
+
+    // Do not override a non-default mode explicitly chosen by the caller/composer.
+    const incomingMode = request.config.modeId;
+    if (
+      incomingMode &&
+      provider.defaultModeId &&
+      incomingMode.toLowerCase() !== provider.defaultModeId.toLowerCase()
+    ) {
+      return;
+    }
+
+    const resolvedModeId = resolveProviderModeId(provider, settings.defaultPermissionMode);
+    if (!resolvedModeId || resolvedModeId === incomingMode) {
+      return;
+    }
+
+    return {
+      ...request,
+      config: {
+        ...request.config,
+        modeId: resolvedModeId,
+      },
+    };
   });
 
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }) => {
@@ -204,5 +246,6 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     removeTurnAfterHook();
     removeOpenHook();
+    removeCreateHook();
   };
 }

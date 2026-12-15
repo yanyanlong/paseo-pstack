@@ -9,6 +9,29 @@ export const PSTACK_PERSONA_LABEL = "pstack/persona";
 export const PstackBudgetSchema = z.enum(["large", "medium", "small"]);
 export type PstackBudget = z.infer<typeof PstackBudgetSchema>;
 
+export const PstackPermissionModeSchema = z.enum([
+  "inherit",
+  "default",
+  "accept-edits",
+  "auto",
+  "plan",
+  "full-access",
+]);
+export type PstackPermissionMode = z.infer<typeof PstackPermissionModeSchema>;
+
+export const PERMISSION_MODE_META: readonly {
+  id: PstackPermissionMode;
+  label: string;
+  icon: string;
+}[] = [
+  { id: "inherit", label: "Inherit", icon: "Sparkles" },
+  { id: "default", label: "Default", icon: "Shield" },
+  { id: "accept-edits", label: "Accept edits", icon: "ShieldPlus" },
+  { id: "auto", label: "Auto", icon: "ShieldAlert" },
+  { id: "plan", label: "Plan", icon: "ShieldEllipsis" },
+  { id: "full-access", label: "Full access", icon: "ShieldOff" },
+];
+
 export const PstackRoleModelsSchema = z.object({
   featureRefactoring: z.string().default("inherit-parent"),
   bugFix: z.string().default("inherit-parent"),
@@ -39,6 +62,8 @@ export const PstackSettingsSchema = z.object({
   injectTools: z.boolean().default(true),
   injectAwareness: z.boolean().default(true),
   defaultPotetoMode: z.boolean().default(false),
+  defaultPermissionMode: PstackPermissionModeSchema.default("inherit"),
+  applyModeToNewAgents: z.boolean().default(false),
   budget: PstackBudgetSchema.default("large"),
   roleModels: PstackRoleModelsSchema.default(DEFAULT_ROLE_MODELS),
 });

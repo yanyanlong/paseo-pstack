@@ -1,10 +1,15 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type {
   PaseoProfileSummary,
+  ProviderModeOption,
   ProviderModelOption,
   ProviderSummary,
 } from "../shared/rpc";
-import type { PstackBudget, PstackSettingsValues } from "../shared/settings";
+import type {
+  PstackBudget,
+  PstackPermissionMode,
+  PstackSettingsValues,
+} from "../shared/settings";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -25,6 +30,24 @@ interface RawAgentProfile {
 export interface DiscoveredProviderCatalog {
   providers: ProviderSummary[];
   profiles: PaseoProfileSummary[];
+}
+
+function normalizeModeEntry(raw: unknown): ProviderModeOption | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  if (typeof m.id !== "string" || !m.id.trim()) return null;
+  return {
+    id: m.id,
+    label: typeof m.label === "string" && m.label.trim() ? m.label : m.id,
+    ...(typeof m.description === "string" && m.description.trim()
+      ? { description: m.description }
+      : {}),
+    ...(typeof m.icon === "string" && m.icon.trim() ? { icon: m.icon } : {}),
+    ...(typeof m.permissionTier === "string" && m.permissionTier.trim()
+      ? { permissionTier: m.permissionTier }
+      : {}),
+    ...(typeof m.isUnattended === "boolean" ? { isUnattended: m.isUnattended } : {}),
+  };
 }
 
 export async function discoverRawProfiles(paseo: PaseoApi): Promise<RawAgentProfile[]> {
@@ -89,6 +112,31 @@ export async function discoverProviders(paseo: PaseoApi): Promise<ProviderSummar
         ? provider.shownModels.filter((m): m is string => typeof m === "string")
         : undefined;
 
+      const defaultModeId =
+        typeof provider.defaultModeId === "string" && provider.defaultModeId.trim()
+          ? provider.defaultModeId
+          : undefined;
+
+      const modes: ProviderModeOption[] = [];
+      const snapModes = Array.isArray(provider.modes) ? provider.modes : [];
+      for (const rawMode of snapModes) {
+        const parsed = normalizeModeEntry(rawMode);
+        if (parsed) modes.push(parsed);
+      }
+
+      if (available && modes.length === 0) {
+        try {
+          const listedModes = await paseo.providers.listModes(provider.provider);
+          const arr = Array.isArray(listedModes.modes) ? listedModes.modes : [];
+          for (const rawMode of arr) {
+            const parsed = normalizeModeEntry(rawMode);
+            if (parsed) modes.push(parsed);
+          }
+        } catch {
+          // Some providers expose no modes
+        }
+      }
+
       const models: ProviderModelOption[] = [];
       const seen = new Set<string>();
 
@@ -109,7 +157,9 @@ export async function discoverProviders(paseo: PaseoApi): Promise<ProviderSummar
           ? m.thinkingOptions
               .filter(
                 (t): t is { id: string; label: string; isDefault?: boolean } =>
-                  Boolean(t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string"),
+                  Boolean(
+                    t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string",
+                  ),
               )
               .map((t) => ({
                 id: t.id,
@@ -153,6 +203,8 @@ export async function discoverProviders(paseo: PaseoApi): Promise<ProviderSummar
         ...(typeof provider.error === "string" && provider.error.trim()
           ? { error: provider.error }
           : {}),
+        ...(defaultModeId ? { defaultModeId } : {}),
+        ...(modes.length > 0 ? { modes } : {}),
         ...(shownModels && shownModels.length > 0 ? { shownModels } : {}),
         models,
       });
@@ -181,6 +233,89 @@ export async function discoverProviderCatalog(paseo: PaseoApi): Promise<Discover
     ...(p.notes ? { notes: p.notes } : {}),
   }));
   return { providers, profiles };
+}
+
+/**
+ * Maps a universal pstack permission mode (or raw provider modeId) to a modeId
+ * actually supported by the target Paseo provider. Returns undefined when the
+ * provider exposes no compatible mode so session creation never rejects.
+ */
+export function resolveProviderModeId(
+  provider: ProviderSummary | undefined,
+  desiredMode: string | undefined,
+): string | undefined {
+  if (!provider || !desiredMode) return undefined;
+  const trimmed = desiredMode.trim();
+  if (!trimmed || trimmed === "inherit") return undefined;
+
+  const modes = provider.modes ?? [];
+  if (modes.length === 0) return undefined;
+
+  const lower = trimmed.toLowerCase();
+  const findByIds = (ids: readonly string[]) => {
+    for (const candidate of ids) {
+      const hit = modes.find((m) => m.id.toLowerCase() === candidate);
+      if (hit) return hit.id;
+    }
+    return undefined;
+  };
+
+  // 1. Exact ID match
+  const exact = modes.find((m) => m.id.toLowerCase() === lower);
+  if (exact) return exact.id;
+
+  // 2. Semantic tier / alias mapping across providers (Antigravity, Codex, Claude, OMP, OpenCode, etc.)
+  switch (lower) {
+    case "full-access": {
+      const unattended = modes.find((m) => m.isUnattended === true);
+      if (unattended) return unattended.id;
+      return findByIds([
+        "full-access",
+        "full",
+        "bypasspermissions",
+        "bypass",
+        "yolo",
+        "dontask",
+      ]);
+    }
+    case "plan": {
+      const planning = modes.find((m) => m.permissionTier === "planning");
+      if (planning) return planning.id;
+      return findByIds(["plan", "architect", "readonly"]);
+    }
+    case "accept-edits": {
+      const hit = findByIds(["accept-edits", "acceptedits", "auto-review", "write"]);
+      if (hit) return hit;
+      const moderate = modes.find(
+        (m) => m.permissionTier === "moderate" && m.id.toLowerCase() !== "plan",
+      );
+      return moderate?.id;
+    }
+    case "auto": {
+      const hit = findByIds(["auto", "auto-review", "accept-edits", "acceptedits", "build"]);
+      if (hit) return hit;
+      const moderate = modes.find(
+        (m) => m.permissionTier === "moderate" && m.id.toLowerCase() !== "plan",
+      );
+      return moderate?.id;
+    }
+    case "default": {
+      const hit = findByIds(["default", "ask", "build"]);
+      if (hit) return hit;
+      if (provider.defaultModeId) return provider.defaultModeId;
+      const safe = modes.find(
+        (m) => m.permissionTier === "safe" && m.id.toLowerCase() !== "plan",
+      );
+      return safe?.id ?? modes[0]?.id;
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function extractProviderId(providerSpec: string): string {
+  const slash = providerSpec.indexOf("/");
+  return slash > 0 ? providerSpec.slice(0, slash) : providerSpec;
 }
 
 export function resolveRoleSpec(
@@ -239,8 +374,62 @@ export async function resolveEffectiveWorkerConfig(
   callingAgentId: string,
   callingProvider: string,
   requestedSpec: string,
+  defaultPermissionMode: PstackPermissionMode,
+  explicitMode?: string,
 ): Promise<ResolvedWorkerConfig> {
   const trimmed = requestedSpec.trim();
+  const providers = await discoverProviders(paseo);
+
+  const applyModeResolution = (
+    base: ResolvedWorkerConfig,
+    parentModeId?: string,
+  ): ResolvedWorkerConfig => {
+    const targetProviderId = extractProviderId(base.providerSpec);
+    const targetProvider = providers.find((p) => p.id === targetProviderId);
+
+    // Priority:
+    // 1. Explicit `mode` argument on pstack_spawn_worker (when not "inherit")
+    if (explicitMode && explicitMode.trim() && explicitMode.trim() !== "inherit") {
+      const mapped = resolveProviderModeId(targetProvider, explicitMode);
+      return { ...base, ...(mapped ? { modeId: mapped } : {}) };
+    }
+
+    // 2. Paseo Agent Profile's own modeId (when base came from a profile that specifies one)
+    if (base.profileName && base.modeId) {
+      const mapped = resolveProviderModeId(targetProvider, base.modeId) ?? base.modeId;
+      return { ...base, modeId: mapped };
+    }
+
+    // 3. Plugin Settings `defaultPermissionMode` (when not "inherit")
+    if (defaultPermissionMode !== "inherit") {
+      const mapped = resolveProviderModeId(targetProvider, defaultPermissionMode);
+      return { ...base, ...(mapped ? { modeId: mapped } : {}) };
+    }
+
+    // 4. Inherit parent agent's live modeId (verified/mapped onto target provider)
+    const candidateParentMode = base.modeId ?? parentModeId;
+    if (candidateParentMode) {
+      const mapped = resolveProviderModeId(targetProvider, candidateParentMode);
+      return { ...base, ...(mapped ? { modeId: mapped } : {}) };
+    }
+
+    return base;
+  };
+
+  // Fetch parent runtime info lazily when needed for inherit-parent or mode inheritance
+  let parentRuntime:
+    | { provider?: string | null; model?: string | null; thinkingOptionId?: string | null; modeId?: string | null }
+    | undefined;
+  const loadParentRuntime = async () => {
+    if (parentRuntime !== undefined) return parentRuntime;
+    try {
+      const refreshed = await paseo.agents.ref(callingAgentId).refresh();
+      parentRuntime = refreshed?.agent?.runtimeInfo ?? {};
+    } catch {
+      parentRuntime = {};
+    }
+    return parentRuntime;
+  };
 
   // 1. Paseo Agent Profile ("profile:<id>")
   if (trimmed.startsWith("profile:")) {
@@ -251,57 +440,70 @@ export async function resolveEffectiveWorkerConfig(
       const providerSpec = profile.model
         ? `${profile.provider}/${profile.model}`
         : profile.provider;
-      return {
-        providerSpec,
-        ...(profile.modeId ? { modeId: profile.modeId } : {}),
-        ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
-        ...(profile.options ? { options: profile.options } : {}),
-        ...(profile.systemPrompt ? { systemPrompt: profile.systemPrompt } : {}),
-        profileName: profile.name,
-        source: `paseo-profile:${profile.name}`,
-      };
+      const parent =
+        !profile.modeId && defaultPermissionMode === "inherit"
+          ? await loadParentRuntime()
+          : undefined;
+      return applyModeResolution(
+        {
+          providerSpec,
+          ...(profile.modeId ? { modeId: profile.modeId } : {}),
+          ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
+          ...(profile.options ? { options: profile.options } : {}),
+          ...(profile.systemPrompt ? { systemPrompt: profile.systemPrompt } : {}),
+          profileName: profile.name,
+          source: `paseo-profile:${profile.name}`,
+        },
+        parent?.modeId ?? undefined,
+      );
     }
   }
 
   // 2. Explicit provider/model spec
   if (trimmed && trimmed !== "inherit-parent" && trimmed !== "auto") {
-    return { providerSpec: trimmed, source: "configured" };
+    const parent =
+      defaultPermissionMode === "inherit" && !explicitMode ? await loadParentRuntime() : undefined;
+    return applyModeResolution(
+      { providerSpec: trimmed, source: "configured" },
+      parent?.modeId ?? undefined,
+    );
   }
 
   // 3. Inherit parent agent's live runtime configuration
-  try {
-    const refreshed = await paseo.agents.ref(callingAgentId).refresh();
-    const runtime = refreshed?.agent?.runtimeInfo;
-    const provider = runtime?.provider || callingProvider;
-    const model = runtime?.model;
-    const thinkingOptionId = runtime?.thinkingOptionId ?? undefined;
-    const modeId = runtime?.modeId ?? undefined;
+  const runtime = await loadParentRuntime();
+  const provider = runtime?.provider || callingProvider;
+  const model = runtime?.model;
+  const thinkingOptionId = runtime?.thinkingOptionId ?? undefined;
+  const modeId = runtime?.modeId ?? undefined;
 
-    if (provider && model) {
-      return {
+  if (provider && model) {
+    return applyModeResolution(
+      {
         providerSpec: `${provider}/${model}`,
         ...(thinkingOptionId ? { thinkingOptionId } : {}),
         ...(modeId ? { modeId } : {}),
         source: "parent-runtime",
-      };
-    }
-    if (provider) {
-      const providers = await discoverProviders(paseo);
-      const match = providers.find((p) => p.id === provider);
-      if (match && match.models.length > 0) {
-        const preferred = pickPrimaryModel(match);
-        return {
-          providerSpec: preferred ? preferred.spec : match.models[0].spec,
-          source: "parent-provider-default",
-        };
-      }
-      return { providerSpec: provider, source: "parent-provider" };
-    }
-  } catch {
-    // Fallback below
+      },
+      modeId,
+    );
   }
 
-  return { providerSpec: callingProvider, source: "parent-fallback" };
+  if (provider) {
+    const match = providers.find((p) => p.id === provider);
+    if (match && match.models.length > 0) {
+      const preferred = pickPrimaryModel(match);
+      return applyModeResolution(
+        {
+          providerSpec: preferred ? preferred.spec : match.models[0].spec,
+          source: "parent-provider-default",
+        },
+        modeId,
+      );
+    }
+    return applyModeResolution({ providerSpec: provider, source: "parent-provider" }, modeId);
+  }
+
+  return applyModeResolution({ providerSpec: callingProvider, source: "parent-fallback" }, modeId);
 }
 
 export function pickPrimaryModel(provider: ProviderSummary): ProviderModelOption | null {
@@ -323,6 +525,7 @@ export function formatRoleModelSummary(settings: PstackSettingsValues): string {
   const rm = settings.roleModels;
   return [
     `budget: ${settings.budget}`,
+    `default permission mode: ${settings.defaultPermissionMode}`,
     `feature, refactoring: ${rm.featureRefactoring}`,
     `bug-fix: ${rm.bugFix}`,
     `perf-issue: ${rm.perfIssue}`,

@@ -22,12 +22,14 @@ import {
   PANEL_ROLE_META,
   type PanelRoleKey,
   type PstackBudget,
+  type PstackPermissionMode,
   pstackSettings,
   type PstackSettingsValues,
   SINGLE_ROLE_META,
   type SingleRoleKey,
 } from "../shared/settings";
 import { messages } from "./i18n";
+import { ModePickerModal, ModePickerTrigger } from "./mode-picker-modal";
 import {
   ModelPickerModal,
   ModelPickerTrigger,
@@ -46,6 +48,7 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const queryClient = useQueryClient();
   const { t, locale } = useTranslation(messages);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
+  const [modePickerOpen, setModePickerOpen] = useState(false);
 
   const providersQuery = useQuery({
     queryKey: ["pstack", "providers"],
@@ -258,6 +261,31 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
         </SettingsCard>
       </SettingsSection>
 
+      <SettingsSection title={t("settings.sections.permissionMode")}>
+        <SettingsCard>
+          <SettingsRow
+            label={t("settings.permission.modeLabel")}
+            hint={t("settings.permission.modeHint")}
+          >
+            <ModePickerTrigger
+              value={values.defaultPermissionMode}
+              theme={theme}
+              disabled={settings.saving}
+              onPress={() => setModePickerOpen(true)}
+            />
+          </SettingsRow>
+          <SettingsSwitch
+            label={t("settings.permission.applyToNewAgentsLabel")}
+            hint={t("settings.permission.applyToNewAgentsHint")}
+            value={values.applyModeToNewAgents}
+            disabled={settings.saving || values.defaultPermissionMode === "inherit"}
+            onValueChange={(applyModeToNewAgents) =>
+              void savePatch((p) => ({ ...p, applyModeToNewAgents }))
+            }
+          />
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title={t("settings.sections.reasoningBudget")}>
         <SettingsCard>
           <SettingsSelect<PstackBudget>
@@ -424,6 +452,16 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           />
         </SettingsCard>
       </SettingsSection>
+
+      <ModePickerModal
+        open={modePickerOpen}
+        onOpenChange={setModePickerOpen}
+        value={values.defaultPermissionMode}
+        theme={theme}
+        onSelect={(defaultPermissionMode: PstackPermissionMode) =>
+          void savePatch((p) => ({ ...p, defaultPermissionMode }))
+        }
+      />
 
       <ModelPickerModal
         open={Boolean(pickerTarget)}

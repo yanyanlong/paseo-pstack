@@ -176,9 +176,47 @@ export const messages = defineTranslations({
         sections: {
           globalCapabilities: "Global Agent Capabilities",
           reasoningBudget: "Reasoning Budget",
+          permissionMode: "Default Permission Mode",
           roleRouting: "Role Model Routing (Paseo Providers)",
           cliSkillsExport: "Standalone CLI Skills Export (~/.agents/skills)",
           reset: "Reset",
+        },
+        permission: {
+          modeLabel: "Default permission mode",
+          modeHint:
+            "Permission mode used when launching pstack worker agents (automatically mapped to each Paseo provider's matching mode).",
+          applyToNewAgentsLabel: "Also apply to newly created agents",
+          applyToNewAgentsHint:
+            "When enabled, also applies this default permission mode to newly created Paseo agents unless another non-default mode was explicitly selected.",
+          modalTitle: "Select default permission mode",
+          searchPlaceholder: "Search modes…",
+          noMatches: "No permission modes match “{{query}}”.",
+          modes: {
+            inherit: {
+              label: "Inherit parent / provider default",
+              desc: "Follow the calling agent's current mode (or Profile / provider default).",
+            },
+            default: {
+              label: "Default",
+              desc: "Ask before edits and commands, per each provider's default approval flow.",
+            },
+            "accept-edits": {
+              label: "Accept edits",
+              desc: "Approve file edits in the workspace without asking; ask before commands.",
+            },
+            auto: {
+              label: "Auto",
+              desc: "Approve edits and safe commands; ask before irreversible actions.",
+            },
+            plan: {
+              label: "Plan",
+              desc: "Read-only exploration and careful planning before making changes.",
+            },
+            "full-access": {
+              label: "Full access",
+              desc: "Approve tool requests without asking (best for unattended parallel workers).",
+            },
+          },
         },
         toggles: {
           injectToolsLabel: "Inject pstack agent tools",
@@ -447,9 +485,47 @@ export const messages = defineTranslations({
         sections: {
           globalCapabilities: "全局智能体能力",
           reasoningBudget: "推理预算",
+          permissionMode: "启动智能体默认权限模式",
           roleRouting: "角色模型路由（Paseo Providers）",
           cliSkillsExport: "独立 CLI 技能同步（~/.agents/skills）",
           reset: "重置",
+        },
+        permission: {
+          modeLabel: "默认权限模式",
+          modeHint:
+            "启动 pstack 子智能体（Worker）时默认使用的权限模式（自动适配映射到各 Paseo Provider 对应的模式 ID）。",
+          applyToNewAgentsLabel: "同时应用到新建的交互式智能体",
+          applyToNewAgentsHint:
+            "开启后，创建新的 Paseo 智能体时若未手动指定其他非默认模式，也会自动套用此默认权限模式。",
+          modalTitle: "选择默认权限模式",
+          searchPlaceholder: "搜索 modes…",
+          noMatches: "没有匹配「{{query}}」的权限模式。",
+          modes: {
+            inherit: {
+              label: "继承父智能体 / Provider 默认",
+              desc: "沿用父智能体当前模式（或 Paseo 配置文件 / Provider 默认值）。",
+            },
+            default: {
+              label: "Default",
+              desc: "按 Provider 默认规则，在编辑文件与执行命令前询问确认。",
+            },
+            "accept-edits": {
+              label: "Accept edits",
+              desc: "自动批准工作区内的文件编辑，执行命令按需询问。",
+            },
+            auto: {
+              label: "Auto",
+              desc: "自动批准文件编辑与安全命令，不可逆操作前询问。",
+            },
+            plan: {
+              label: "Plan",
+              desc: "只读探索代码并先制定计划，不直接修改文件。",
+            },
+            "full-access": {
+              label: "Full access",
+              desc: "无需逐次审批直接执行工具（最适合无人值守的并行 Worker）。",
+            },
+          },
         },
         toggles: {
           injectToolsLabel: "全局注入 pstack 智能体工具",

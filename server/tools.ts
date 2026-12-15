@@ -227,6 +227,7 @@ export function createPstackAgentTools(
         `PSTACK_ROOT: ${paths.rootPath}`,
         `Paseo adapter: ${paths.adapterPath}`,
         `Reasoning budget: ${settings.budget} (${budgetEffortHint(settings.budget)})`,
+        `Default worker permission mode: ${settings.defaultPermissionMode}${settings.applyModeToNewAgents ? " (also applied to new interactive agents)" : ""}`,
         `Default Poteto Mode for new agents: ${settings.defaultPotetoMode}`,
         ``,
         `## Role Models`,
@@ -326,6 +327,12 @@ export function createPstackAgentTools(
         .optional()
         .default(false)
         .describe("Instructs the worker not to modify repository files"),
+      mode: z
+        .string()
+        .optional()
+        .describe(
+          "Optional permission mode override: 'inherit', 'default', 'accept-edits', 'auto', 'plan', 'full-access', or a provider-specific modeId. Defaults to plugin settings.",
+        ),
       extraContext: z
         .string()
         .optional()
@@ -364,6 +371,8 @@ export function createPstackAgentTools(
         agent.id,
         agent.provider,
         configuredSpec,
+        settings.defaultPermissionMode,
+        input.mode,
       );
 
       const kickoffPrompt = buildWorkerKickoffPrompt({
@@ -457,7 +466,7 @@ export function createPstackAgentTools(
         `- agentId: ${created.id}`,
         `- workspaceId: ${created.workspaceId ?? "unknown"}`,
         `- cwd: ${created.cwd ?? agent.cwd}`,
-        `- provider: ${resolved.providerSpec} (${resolved.source})`,
+        `- provider: ${resolved.providerSpec} (${resolved.source})${resolved.modeId ? ` | mode: ${resolved.modeId}` : ""}`,
         `- persona: ${input.persona} | role: ${input.role} | isolation: ${input.isolation}`,
         `- status: ${status}`,
       ];
@@ -481,6 +490,7 @@ export function createPstackAgentTools(
           cwd: created.cwd ?? agent.cwd,
           provider: resolved.providerSpec,
           providerSource: resolved.source,
+          modeId: resolved.modeId ?? null,
           profileName: resolved.profileName ?? null,
           persona: input.persona,
           role: input.role,
