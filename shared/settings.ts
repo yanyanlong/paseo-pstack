@@ -2,6 +2,7 @@ import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const POTETO_MODE_METADATA_KEY = "pstack.potetoMode";
+export const POTETO_PROMPT_METADATA_KEY = "pstack.selectedPrompt";
 export const PSTACK_WORKER_LABEL = "pstack/worker";
 export const PSTACK_ROLE_LABEL = "pstack/role";
 export const PSTACK_PERSONA_LABEL = "pstack/persona";
