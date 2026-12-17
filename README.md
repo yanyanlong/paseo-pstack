@@ -71,7 +71,8 @@ paseo-pstack/
 │   ├── library-screen.tsx     # Cross-platform Pstack Library screen & sidebar row
 │   └── settings-screen.tsx    # Native Paseo Settings screen (/setup-pstack)
 └── assets/
-    ├── icon.png
+    ├── icon.png               # Listing icon (512x512)
+    ├── screenshots/           # Listing screenshots (English and zh-CN)
     └── pstack/                # Bundled upstream pstack corpus + docs/harness/paseo.md
 ```
 
