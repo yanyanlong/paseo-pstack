@@ -1,7 +1,7 @@
 {
   "name": "paseo-pstack",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Paseo global plugin porting Cursor's pstack engineering workflow system (poteto-mode, playbooks, principles, skills, and multi-provider worker orchestration).",
   "repository": {
     "type": "git",
@@ -10,6 +10,7 @@
   "homepage": "https://github.com/yanyanlong/paseo-pstack",
   "license": "MIT",
   "files": [
+    "CHANGELOG.md",
     "paseo-plugin.json",
     "OVERVIEW.md",
     "OVERVIEW.*.md",

@@ -13,11 +13,16 @@ The plugin bundles the pstack corpus alongside a Paseo harness adapter (`docs/ha
 
 ## Setup
 
-Requires Paseo 0.21.1 or newer with plugins enabled on the target daemon. Open **Settings -> Plugins -> Pstack** (or run `/setup-pstack`) to choose a reasoning budget (`large`, `medium`, `small`) and map pstack roles and multi-model panels to your available Paseo providers and models.
+Requires Paseo 0.21.1 or newer with plugins enabled on the target daemon. Open **Settings → Plugins → Pstack** (or run `/setup-pstack`) to set the default Poteto Mode, reasoning budget and subagent permissions. Expand **Advanced** for CLI skill sync and reset.
+
+Under **Subagents**, expand **Role assignments** or **Multi-model panels** to choose models and check any warnings. Open **Host Agent Profiles** to link existing profiles or generate them from role models. Review the proposed links and edit new profiles before applying. Each linked worker uses the latest Host settings on its next launch. Smart matching and creating missing profiles at launch are separate opt-in features.
+
+Generation recommends newer versions in the same series and shows the original model for each change. If the provider marks a model as legacy and no newer version fits, the preview can suggest a default or curated model from that provider. Existing bindings and automatic creation at launch keep their configured models.
 
 ## Capabilities and limits
 
 - Reads the bundled pstack files from the plugin's `assets/pstack` directory and queries live Paseo providers and agents through the Paseo SDK.
+- Adds Host Agent Profiles when you apply a generation preview or enable automatic creation at launch. Restoring Pstack assignments leaves Host profiles intact.
 - Optional global skill sync in Settings writes symlinks under `~/.agents/skills/` only when triggered by the user.
-- Does not send data to external third-party services; all model calls go through your configured Paseo providers.
+- Paseo sends worker prompts, including any linked profile's system prompt, and tool results to the configured model provider. Agents can read profile names and usage notes through `pstack_config`.
 - Cursor-only automation hooks (Cursor Automations and Bugbot configuration) are skipped with a one-line note per the Paseo harness adapter.

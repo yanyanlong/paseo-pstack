@@ -2,6 +2,8 @@
 
 A global [Paseo](https://paseo.sh) plugin that brings Cursor's [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) engineering workflow system (`poteto-mode`, 22 playbooks, 36 craft skills, 24 engineering principles, and `poteto-agent` / `comment-sicko` personas) to **every workspace, every agent, and every provider** in Paseo.
 
+[Release notes / 更新说明](./CHANGELOG.md)
+
 ## Features
 
 - **Global Agent Tools & System Hook (`agent.open.before`)**
@@ -21,14 +23,36 @@ A global [Paseo](https://paseo.sh) plugin that brings Cursor's [`pstack`](https:
 - **Pstack Library & Native Settings UI (English & 简体中文)**
   - Automatically switches UI, settings labels/hints, slash command descriptions, Command Center items, and toasts between English (`en`) and Simplified Chinese (`zh-CN`) following Paseo's app language.
   - Sidebar **Pstack** screen to browse, search, preview Markdown, and insert any playbook/skill/principle directly into the focused composer.
-  - **Settings → Plugins → Pstack** (replacing `/setup-pstack`) to pick reasoning budget (`large` / `medium` / `small`), map single roles and multi-model panels to live Paseo providers/models, auto-fill multi-provider panels in one click, and optionally sync core skills to `~/.agents/skills/`.
+  - **Settings → Plugins → Pstack** (or `/setup-pstack`) opens the defaults for Poteto Mode, reasoning budget and subagent permissions. Expand **Advanced** to sync CLI skills to `~/.agents/skills/` or reset Pstack.
+
+## Host Agent Profiles
+
+Open **Settings → Plugins → Pstack** and find **Subagents**. The group summaries show how many roles or seats need attention.
+
+1. Expand **Role assignments** or **Multi-model panels** to choose a model or an existing Host profile for each role or seat.
+2. Expand **Host Agent Profiles**. Choose **Generate profiles from roles** to reuse compatible profiles and create any that are missing. Generation skips inherited assignments and unavailable providers. If the Host already has profiles, **Link existing profiles** suggests matches based on names and *When to use* notes.
+3. In **Review assignments**, select the profiles to use. You can edit the name, provider, model, mode and thinking level of a new profile. Check the counts and skipped assignments before choosing **Apply**. **Restore original assignments** restores the snapshot taken before the first batch and turns off both automatic options. It leaves Host profiles intact.
+
+Generation prefers the newest available non-legacy version of the same model series. It keeps the provider, model variant and distinct seats within a panel. For a model marked as legacy, the preview can suggest the provider's default or a curated model if no newer version fits. The preview shows the original model beside each changed assignment. Existing bindings and automatic creation at launch keep their configured models.
+
+The two launch options default to off. **Smart matching** uses English and Chinese role and task keywords, preserving the configured model of each panel seat. **Create missing profiles at launch** allows a worker to add a profile for its configured model without opening a preview. It does not create profiles for ad hoc model overrides. Explicit links always take priority. A broken link stops the launch until you rebind the role.
+
+For automatic routing, pass `role` and a zero-based `seatIndex` for panels to `pstack_spawn_worker`. To request a specific profile, use `providerModel: "profile:<id>"`. Inspect assignments and issues with `pstack_config({ includeProviders: true })`. Each launch reads the latest profile settings, including provider options and the system prompt. Running sessions keep their current settings.
 
 ## Installation
+
+### From the Paseo registry
+
+```bash
+paseo plugin install yanyanlong/pstack
+```
+
+Registry installs follow the last reviewed commit. To install a specific release directly, use its Git tag.
 
 ### From GitHub (Paseo CLI)
 
 ```bash
-paseo plugin install github:yanyanlong/paseo-pstack --ref main
+paseo plugin install git:yanyanlong/paseo-pstack --ref v0.2.0
 ```
 
 ### Local Development
@@ -61,6 +85,7 @@ paseo-pstack/
 │   └── settings.ts            # Persisted host settings schema & role metadata
 ├── server/
 │   ├── corpus.ts              # Bundled pstack corpus scanner & prompt builder
+│   ├── agent-profiles.ts      # Host profile preview, generation and routing
 │   ├── providers.ts           # Live Paseo provider/model discovery & role resolution
 │   ├── prompts.ts             # Awareness, Poteto Mode, and worker kickoff prompt builders
 │   ├── tools.ts               # 5 Paseo Agent Tools (pstack_*)
@@ -69,6 +94,7 @@ paseo-pstack/
 │   ├── commands.ts            # Slash commands & Command Center entries
 │   ├── composer.tsx           # Poteto Mode composer toggle & status pill popover
 │   ├── library-screen.tsx     # Cross-platform Pstack Library screen & sidebar row
+│   ├── profile-settings.tsx    # Host Agent Profile editor and batch linking
 │   └── settings-screen.tsx    # Native Paseo Settings screen (/setup-pstack)
 └── assets/
     ├── icon.png               # Listing icon (512x512)
