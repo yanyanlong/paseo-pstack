@@ -67,6 +67,9 @@ export const PstackSettingsSchema = z.object({
   applyModeToNewAgents: z.boolean().default(false),
   budget: PstackBudgetSchema.default("large"),
   roleModels: PstackRoleModelsSchema.default(DEFAULT_ROLE_MODELS),
+  smartProfiles: z.boolean().default(false),
+  autoCreateProfiles: z.boolean().default(false),
+  profileBackup: PstackRoleModelsSchema.optional(),
 });
 
 export type PstackSettingsValues = z.infer<typeof PstackSettingsSchema>;

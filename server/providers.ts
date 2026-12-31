@@ -11,21 +11,13 @@ import type {
   PstackSettingsValues,
 } from "../shared/settings";
 
-type PaseoApi = PluginHandlerContext["paseo"];
+import { profileIssue, profileSpec } from "../shared/profile-routing";
 
-interface RawAgentProfile {
-  id: string;
-  name: string;
-  icon?: string;
-  color?: string;
-  provider: string;
-  model?: string;
-  modeId?: string;
-  thinkingOptionId?: string;
-  options?: Record<string, unknown>;
-  systemPrompt?: string;
-  notes?: string;
-}
+export type PaseoApi = PluginHandlerContext["paseo"];
+
+export type RawAgentProfile = NonNullable<
+  Awaited<ReturnType<PaseoApi["config"]["get"]>>["config"]["agentProfiles"]
+>[number];
 
 export interface DiscoveredProviderCatalog {
   providers: ProviderSummary[];
@@ -51,38 +43,10 @@ function normalizeModeEntry(raw: unknown): ProviderModeOption | null {
 }
 
 export async function discoverRawProfiles(paseo: PaseoApi): Promise<RawAgentProfile[]> {
-  try {
-    const res = await paseo.config.get();
-    const list = (res?.config as { agentProfiles?: unknown } | undefined)?.agentProfiles;
-    if (!Array.isArray(list)) return [];
-    const profiles: RawAgentProfile[] = [];
-    for (const item of list) {
-      if (!item || typeof item !== "object") continue;
-      const p = item as Record<string, unknown>;
-      if (typeof p.id !== "string" || typeof p.name !== "string" || typeof p.provider !== "string") {
-        continue;
-      }
-      profiles.push({
-        id: p.id,
-        name: p.name,
-        ...(typeof p.icon === "string" ? { icon: p.icon } : {}),
-        ...(typeof p.color === "string" ? { color: p.color } : {}),
-        provider: p.provider,
-        ...(typeof p.model === "string" ? { model: p.model } : {}),
-        ...(typeof p.modeId === "string" ? { modeId: p.modeId } : {}),
-        ...(typeof p.thinkingOptionId === "string" ? { thinkingOptionId: p.thinkingOptionId } : {}),
-        ...(p.options && typeof p.options === "object" && !Array.isArray(p.options)
-          ? { options: p.options as Record<string, unknown> }
-          : {}),
-        ...(typeof p.systemPrompt === "string" ? { systemPrompt: p.systemPrompt } : {}),
-        ...(typeof p.notes === "string" ? { notes: p.notes } : {}),
-      });
-    }
-    return profiles;
-  } catch (error) {
-    console.error("[paseo-pstack] Failed to read agentProfiles from daemon config:", error);
-    return [];
-  }
+  const { config } = await paseo.config.get();
+  if (config.agentProfiles === undefined) return [];
+  if (!Array.isArray(config.agentProfiles)) throw new Error("Invalid Host Agent Profiles");
+  return config.agentProfiles;
 }
 
 export async function discoverProviders(paseo: PaseoApi): Promise<ProviderSummary[]> {
@@ -366,6 +330,7 @@ export interface ResolvedWorkerConfig {
   options?: Record<string, unknown>;
   systemPrompt?: string;
   profileName?: string;
+  profileId?: string;
   source: string;
 }
 
@@ -376,9 +341,18 @@ export async function resolveEffectiveWorkerConfig(
   requestedSpec: string,
   defaultPermissionMode: PstackPermissionMode,
   explicitMode?: string,
+  catalog?: { providers: ProviderSummary[]; profiles: RawAgentProfile[] },
 ): Promise<ResolvedWorkerConfig> {
   const trimmed = requestedSpec.trim();
-  const providers = await discoverProviders(paseo);
+  const providers = catalog?.providers ?? await discoverProviders(paseo);
+
+  function completeSpec(spec: string) {
+    if (spec.includes("/")) return spec;
+    const provider = providers.find((p) => p.id === spec);
+    const model = provider?.models.find((m) => m.isDefault) ?? (provider && pickPrimaryModel(provider));
+    if (!model) throw new Error("No default model for " + spec + ". Select a model in Host settings.");
+    return model.spec;
+  }
 
   const applyModeResolution = (
     base: ResolvedWorkerConfig,
@@ -391,11 +365,12 @@ export async function resolveEffectiveWorkerConfig(
     // 1. Explicit `mode` argument on pstack_spawn_worker (when not "inherit")
     if (explicitMode && explicitMode.trim() && explicitMode.trim() !== "inherit") {
       const mapped = resolveProviderModeId(targetProvider, explicitMode);
+      if (!mapped && base.profileId) throw new Error("Unsupported profile mode override: " + explicitMode);
       return { ...base, ...(mapped ? { modeId: mapped } : {}) };
     }
 
     // 2. Paseo Agent Profile's own modeId (when base came from a profile that specifies one)
-    if (base.profileName && base.modeId) {
+    if (base.profileId && base.modeId) {
       const mapped = resolveProviderModeId(targetProvider, base.modeId) ?? base.modeId;
       return { ...base, modeId: mapped };
     }
@@ -434,29 +409,32 @@ export async function resolveEffectiveWorkerConfig(
   // 1. Paseo Agent Profile ("profile:<id>")
   if (trimmed.startsWith("profile:")) {
     const profileId = trimmed.slice("profile:".length);
-    const profiles = await discoverRawProfiles(paseo);
+    const profiles = catalog?.profiles ?? await discoverRawProfiles(paseo);
     const profile = profiles.find((p) => p.id === profileId);
-    if (profile) {
-      const providerSpec = profile.model
-        ? `${profile.provider}/${profile.model}`
-        : profile.provider;
-      const parent =
-        !profile.modeId && defaultPermissionMode === "inherit"
-          ? await loadParentRuntime()
-          : undefined;
-      return applyModeResolution(
-        {
-          providerSpec,
-          ...(profile.modeId ? { modeId: profile.modeId } : {}),
-          ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
-          ...(profile.options ? { options: profile.options } : {}),
-          ...(profile.systemPrompt ? { systemPrompt: profile.systemPrompt } : {}),
-          profileName: profile.name,
-          source: `paseo-profile:${profile.name}`,
-        },
-        parent?.modeId ?? undefined,
-      );
+    if (!profile) {
+      throw new Error("Host Agent Profile was removed or is missing: " + profileId + ". Rebind it in Pstack settings.");
     }
+    const issue = profileIssue(profile, providers);
+    if (issue) throw new Error("Host Agent Profile " + profile.name + " is " + issue + " (" + profileSpec(profile) + "). Check Host settings.");
+    const providerSpec = completeSpec(profileSpec(profile));
+    const options = { ...profile.featureValues, ...profile.options };
+    const parent =
+      !profile.modeId && defaultPermissionMode === "inherit"
+        ? await loadParentRuntime()
+        : undefined;
+    return applyModeResolution(
+      {
+        providerSpec,
+        ...(profile.modeId ? { modeId: profile.modeId } : {}),
+        ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
+        ...(Object.keys(options).length ? { options } : {}),
+        profileId,
+        ...(profile.systemPrompt ? { systemPrompt: profile.systemPrompt } : {}),
+        profileName: profile.name,
+        source: `paseo-profile:${profile.name}`,
+      },
+      parent?.modeId ?? undefined,
+    );
   }
 
   // 2. Explicit provider/model spec
@@ -464,7 +442,7 @@ export async function resolveEffectiveWorkerConfig(
     const parent =
       defaultPermissionMode === "inherit" && !explicitMode ? await loadParentRuntime() : undefined;
     return applyModeResolution(
-      { providerSpec: trimmed, source: "configured" },
+      { providerSpec: completeSpec(trimmed), source: "configured" },
       parent?.modeId ?? undefined,
     );
   }
@@ -500,10 +478,10 @@ export async function resolveEffectiveWorkerConfig(
         modeId,
       );
     }
-    return applyModeResolution({ providerSpec: provider, source: "parent-provider" }, modeId);
+    return applyModeResolution({ providerSpec: completeSpec(provider), source: "parent-provider" }, modeId);
   }
 
-  return applyModeResolution({ providerSpec: callingProvider, source: "parent-fallback" }, modeId);
+  return applyModeResolution({ providerSpec: completeSpec(callingProvider), source: "parent-fallback" }, modeId);
 }
 
 export function pickPrimaryModel(provider: ProviderSummary): ProviderModelOption | null {
@@ -525,6 +503,7 @@ export function formatRoleModelSummary(settings: PstackSettingsValues): string {
   const rm = settings.roleModels;
   return [
     `budget: ${settings.budget}`,
+    `smart profile matching: ${settings.smartProfiles ? "on" : "off"}; create missing profiles: ${settings.autoCreateProfiles ? "on" : "off"}`,
     `default permission mode: ${settings.defaultPermissionMode}`,
     `feature, refactoring: ${rm.featureRefactoring}`,
     `bug-fix: ${rm.bugFix}`,

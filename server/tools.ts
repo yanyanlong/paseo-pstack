@@ -20,9 +20,9 @@ import {
   budgetEffortHint,
   discoverProviderCatalog,
   formatRoleModelSummary,
-  resolveEffectiveWorkerConfig,
-  resolveRoleSpec,
 } from "./providers";
+import { resolveWorkerRoute } from "./agent-profiles";
+import { bindingIssue, roleSlots } from "../shared/profile-routing";
 
 export const PSTACK_PARENT_META_KEY = "pstack.parentAgentId";
 export const PSTACK_NOTIFY_META_KEY = "pstack.notifyOnFinish";
@@ -234,14 +234,22 @@ export function createPstackAgentTools(
         formatRoleModelSummary(settings),
       ];
 
+      const issues = includeProviders ? roleSlots(settings.roleModels).flatMap(({ target, spec }) => {
+        const reason = bindingIssue(spec, catalog.providers, catalog.profiles);
+        return reason ? [{ target, spec, reason }] : [];
+      }) : [];
       if (includeProviders) {
+        if (issues.length) {
+          lines.push("", "## Routing issues", ...issues.map((i) => `- ${i.target}: ${i.spec} (${i.reason})`));
+        }
         if (catalog.profiles.length > 0) {
           lines.push(``, `## Paseo Agent Profiles`);
           for (const prof of catalog.profiles) {
             const target = prof.model ? `${prof.provider}/${prof.model}` : prof.provider;
             const extras = [prof.thinkingOptionId, prof.modeId].filter(Boolean).join(", ");
             lines.push(
-              `- profile:${prof.id} (${prof.name}) -> ${target}${extras ? ` [${extras}]` : ""}`,
+              `- profile:${prof.id} (${prof.name}) -> ${target}${extras ? ` [${extras}]` : ""}` +
+                (prof.notes ? " | When to use: " + JSON.stringify(prof.notes) : ""),
             );
           }
         }
@@ -266,6 +274,7 @@ export function createPstackAgentTools(
           paths,
           providers: catalog.providers,
           profiles: catalog.profiles,
+          issues,
         },
       };
     },
@@ -298,8 +307,7 @@ export function createPstackAgentTools(
           "interrogateReviewers",
         ])
         .optional()
-        .default("featureRefactoring")
-        .describe("pstack role used to look up the configured Paseo provider/model"),
+        .describe("Profile routing role. Defaults to judgmentProse for comment-sicko and featureRefactoring otherwise."),
       seatIndex: z
         .number()
         .int()
@@ -311,7 +319,7 @@ export function createPstackAgentTools(
         .string()
         .optional()
         .describe(
-          "Optional explicit Paseo provider/model or profile:<id> override (e.g. 'codex/gpt-5.4', 'profile:my-prof', or 'inherit-parent'). Overrides role config.",
+          "Only for user-requested overrides. Omit to honor role bindings and smart matching. Paseo provider/model or profile:<id> override (e.g. 'codex/gpt-5.4', 'profile:my-prof', or 'inherit-parent'). Overrides role config.",
         ),
       isolation: z
         .enum(["workspace", "worktree"])
@@ -363,17 +371,10 @@ export function createPstackAgentTools(
         ),
     }),
     async execute(input, { agent, paseo, signal }) {
-      const settings = await readSettingsOrDefault(settingsHandle);
-      const configuredSpec =
-        input.providerModel?.trim() || resolveRoleSpec(settings, input.role, input.seatIndex);
-      const resolved = await resolveEffectiveWorkerConfig(
-        paseo,
-        agent.id,
-        agent.provider,
-        configuredSpec,
-        settings.defaultPermissionMode,
-        input.mode,
-      );
+      const state = await settingsHandle.read();
+      if (state.status !== "ready") throw new Error(state.error);
+      const role = input.role ?? (input.persona === "comment-sicko" ? "judgmentProse" : "featureRefactoring");
+      const resolved = await resolveWorkerRoute(paseo, agent, state.values, { ...input, role });
 
       const kickoffPrompt = buildWorkerKickoffPrompt({
         persona: input.persona,
@@ -385,17 +386,22 @@ export function createPstackAgentTools(
 
       const labels: Record<string, string> = {
         [PSTACK_WORKER_LABEL]: "true",
-        [PSTACK_ROLE_LABEL]: input.role,
+        [PSTACK_ROLE_LABEL]: role,
         [PSTACK_PERSONA_LABEL]: input.persona,
       };
       const metadata: Record<string, boolean | string> = {
         [POTETO_MODE_METADATA_KEY]: input.persona === "poteto-agent",
-        "pstack.workerRole": input.role,
+        "pstack.workerRole": role,
         "pstack.workerPersona": input.persona,
         [PSTACK_TITLE_META_KEY]: input.title,
         [PSTACK_PARENT_META_KEY]: agent.id,
         [PSTACK_NOTIFY_META_KEY]: Boolean(input.notifyOnFinish && !input.wait),
-        ...(resolved.profileName ? { "pstack.workerProfile": resolved.profileName } : {}),
+        "pstack.workerSource": resolved.source,
+        "pstack.workerProvider": resolved.providerSpec,
+        ...(resolved.profileId ? {
+          "pstack.workerProfile": resolved.profileName ?? resolved.profileId,
+          "pstack.workerProfileId": resolved.profileId,
+        } : {}),
       };
 
       const createOptions = {
@@ -467,7 +473,8 @@ export function createPstackAgentTools(
         `- workspaceId: ${created.workspaceId ?? "unknown"}`,
         `- cwd: ${created.cwd ?? agent.cwd}`,
         `- provider: ${resolved.providerSpec} (${resolved.source})${resolved.modeId ? ` | mode: ${resolved.modeId}` : ""}`,
-        `- persona: ${input.persona} | role: ${input.role} | isolation: ${input.isolation}`,
+        ...(resolved.profileId ? [`- profile: ${resolved.profileName} (profile:${resolved.profileId})`] : []),
+        `- persona: ${input.persona} | role: ${role} | isolation: ${input.isolation}`,
         `- status: ${status}`,
       ];
       if (!input.wait && input.notifyOnFinish) {
@@ -492,8 +499,10 @@ export function createPstackAgentTools(
           providerSource: resolved.source,
           modeId: resolved.modeId ?? null,
           profileName: resolved.profileName ?? null,
+          profileId: resolved.profileId ?? null,
+          thinkingOptionId: resolved.thinkingOptionId ?? null,
           persona: input.persona,
-          role: input.role,
+          role,
           isolation: input.isolation,
           status,
           stillRunning: timedOutSlice || status === "running" || status === "initializing",
@@ -599,6 +608,10 @@ export function createPstackAgentTools(
               cwd: snap?.cwd ?? handle.cwd,
               provider: snap?.runtimeInfo?.provider ?? null,
               model: snap?.runtimeInfo?.model ?? null,
+              profileName: snap?.metadata?.["pstack.workerProfile"] ?? null,
+              profileId: snap?.metadata?.["pstack.workerProfileId"] ?? null,
+              providerSource: snap?.metadata?.["pstack.workerSource"] ?? null,
+              requestedProvider: snap?.metadata?.["pstack.workerProvider"] ?? null,
               status: pendingPermissionCount > 0 ? "waiting_permission" : status,
               done,
               pendingPermissions: pendingPermissionCount,
@@ -643,6 +656,8 @@ export function createPstackAgentTools(
         const header = `### Worker ${r.agentId}${r.title ? ` (${r.title})` : ""}`;
         const meta = `Status: ${r.status} | Done: ${r.done} | Provider: ${r.provider ?? "?"}/${r.model ?? "?"} | CWD: ${r.cwd ?? "?"}`;
         const extras: string[] = [];
+        if (r.profileId) extras.push(`Host profile: ${r.profileName} (profile:${r.profileId})`);
+        if (r.providerSource) extras.push(`Route: ${r.providerSource} → ${r.requestedProvider}`);
         if (r.pendingPermissions > 0) {
           extras.push(
             `Pending permissions: ${r.pendingPermissions} (worker is paused waiting for approval)`,

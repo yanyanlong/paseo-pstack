@@ -9,6 +9,7 @@ import type {
   ProviderModelOption,
   ProviderSummary,
 } from "../shared/rpc";
+import { profileIssue } from "../shared/profile-routing";
 import { messages } from "./i18n";
 
 const RAIL_INHERIT = "__inherit__";
@@ -555,6 +556,7 @@ export function ModelPickerModal({
     const spec = `profile:${prof.id}`;
     const isSelected = value === spec;
     const prov = providers.find((p) => p.id === prof.provider);
+    const issue = profileIssue(prof, providers);
     const mod = prov?.models.find((m) => m.id === prof.model);
     const metaParts = [
       prov?.label ?? prof.provider,
@@ -578,6 +580,10 @@ export function ModelPickerModal({
           <Text numberOfLines={1} style={styles.modelId}>
             {metaParts.join(" · ")}
           </Text>
+          {prof.notes && <Text numberOfLines={2} style={styles.modelId}>{prof.notes}</Text>}
+          {issue && <Text style={[styles.modelId, { color: theme.colors.statusDanger }]}>
+            {t(`settings.agents.${issue}` as const)}
+          </Text>}
         </View>
         {isSelected ? <Icon name="Check" size={15} color={theme.colors.accent} /> : null}
       </Pressable>

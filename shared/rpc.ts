@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { PstackRoleModelsSchema } from "./settings";
 
 export const PstackItemKindSchema = z.enum([
   "playbook",
@@ -119,6 +120,42 @@ export const providersRpc = defineRpc({
     providers: z.array(ProviderSummarySchema),
     profiles: z.array(PaseoProfileSummarySchema),
   }),
+});
+
+const ProfileAction = z.enum(["match", "generate"]);
+const ProfileChoice = z.object({
+  profile: PaseoProfileSummarySchema,
+  targets: z.array(z.string()),
+  create: z.boolean(),
+});
+export type ProfileChoice = z.infer<typeof ProfileChoice>;
+
+const ProfilePlanSchema = z.object({
+  token: z.string(),
+  action: ProfileAction,
+  revision: z.string(),
+  choices: z.array(ProfileChoice),
+  skipped: z.array(z.object({
+    target: z.string(),
+    reason: z.enum(["inherit", "unmatched", "unavailable", "missing", "invalid"]),
+  })),
+});
+export type ProfilePlan = z.infer<typeof ProfilePlanSchema>;
+
+export const previewProfilesRpc = defineRpc({
+  name: "pstack.profiles.preview",
+  input: z.object({ action: ProfileAction }),
+  output: ProfilePlanSchema,
+});
+
+export const applyProfilesRpc = defineRpc({
+  name: "pstack.profiles.apply",
+  input: z.object({
+    action: ProfileAction,
+    token: z.string(),
+    selected: z.array(PaseoProfileSummarySchema).min(1),
+  }),
+  output: z.object({ roleModels: PstackRoleModelsSchema, created: z.number(), bound: z.number() }),
 });
 
 export const buildPromptRpc = defineRpc({

@@ -1,10 +1,6 @@
+import { type PluginSurfaceProps, useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import {
-  type PluginSurfaceProps,
-  useRpc,
-  useSettings,
-  useTranslation,
-} from "@getpaseo/plugin/client";
-import {
+  Icon,
   Loading,
   SettingsAction,
   SettingsCard,
@@ -28,14 +24,13 @@ import {
   SINGLE_ROLE_META,
   type SingleRoleKey,
 } from "../shared/settings";
+import { assignmentOverview } from "./assignment-overview";
+import { ProfileSettings } from "./profile-settings";
 import { messages } from "./i18n";
 import { ModePickerModal, ModePickerTrigger } from "./mode-picker-modal";
-import {
-  ModelPickerModal,
-  ModelPickerTrigger,
-  pickCuratedPrimaryModel,
-} from "./model-picker-modal";
+import { ModelPickerModal, ModelPickerTrigger, pickCuratedPrimaryModel } from "./model-picker-modal";
 
+type Section = "roles" | "profiles" | "advanced" | PanelRoleKey;
 type PickerTarget =
   | { kind: "single"; roleKey: SingleRoleKey; title: string; value: string }
   | { kind: "panel"; panelKey: PanelRoleKey; seatIndex: number; title: string; value: string };
@@ -46,9 +41,10 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const syncSkills = useRpc(syncGlobalSkillsRpc);
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { t, locale } = useTranslation(messages);
+  const { t } = useTranslation(messages);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const [modePickerOpen, setModePickerOpen] = useState(false);
+  const [section, setSection] = useState<Section | null>(null);
 
   const providersQuery = useQuery({
     queryKey: ["pstack", "providers"],
@@ -58,6 +54,7 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
 
   const skillSyncQuery = useQuery({
     queryKey: ["pstack", "global-skills-status"],
+    enabled: section === "advanced",
     queryFn: () => syncSkills({ action: "status" }),
     staleTime: 30_000,
   });
@@ -104,12 +101,13 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const profiles = providersQuery.data?.profiles ?? [];
 
   async function savePatch(updater: (prev: PstackSettingsValues) => PstackSettingsValues) {
-    if (settings.status !== "ready") return;
+    if (settings.status !== "ready") return false;
     const next = updater(settings.values);
     const ok = await settings.save(next, settings.revision);
     if (!ok) {
       toast.error(settings.saveError ?? t("settings.saveFailed"));
     }
+    return ok;
   }
 
   async function autoFillMultiProviderPanels() {
@@ -132,7 +130,7 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     const runners = picks.length >= 2 ? picks : [picks[0], "inherit-parent"];
     const judgePool = picks.slice(0, 2);
 
-    await savePatch((prev) => ({
+    const saved = await savePatch((prev) => ({
       ...prev,
       roleModels: {
         ...prev.roleModels,
@@ -141,9 +139,10 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
         interrogateReviewers: runners,
       },
     }));
-    toast.show(t("settings.autoFilledToast", { runners: runners.join(", ") }), {
-      variant: "success",
-    });
+    if (saved)
+      toast.show(t("settings.autoFilledToast", { runners: runners.join(", ") }), {
+        variant: "success",
+      });
   }
 
   if (settings.status === "loading") {
@@ -167,6 +166,22 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   }
 
   const values = settings.values;
+
+  const overview = assignmentOverview(values.roleModels, providersQuery.data);
+  const selectedPanel = PANEL_ROLE_META.find((panel) => panel.key === section)?.key;
+  const firstPanel =
+    PANEL_ROLE_META.find((p) => overview.panelIssues.some((i) => i.key === p.key)) ?? PANEL_ROLE_META[0];
+
+  function routingError(target: string) {
+    const issue = overview.issues.find((slot) => slot.target === target);
+    if (!issue) return;
+    if (issue.detail === "Authentication required") return t("settings.agents.authRequired");
+    return issue.detail || t(`settings.agents.${issue.reason}` as const);
+  }
+
+  function toggle(key: Section) {
+    setSection((current) => (current === key ? null : key));
+  }
 
   function updateSingleRole(key: SingleRoleKey, modelSpec: string) {
     void savePatch((prev) => ({
@@ -229,68 +244,53 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
         })
     : t("settings.skillsSync.checking");
 
+  function modelButton(target: PickerTarget) {
+    return (
+      <ModelPickerTrigger
+        value={target.value}
+        providers={providers}
+        profiles={profiles}
+        theme={theme}
+        disabled={settings.saving}
+        onPress={() => setPickerTarget(target)}
+      />
+    );
+  }
+
+  const rowProps = { theme, compact: layout.compact };
+  const refresh = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t("settings.agents.refresh")}
+      disabled={providersQuery.isFetching}
+      onPress={() => void providersQuery.refetch()}
+      hitSlop={8}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        opacity: providersQuery.isFetching ? 0.55 : 1,
+      }}
+    >
+      <Icon name="RefreshCw" size={13} color={theme.colors.foregroundMuted} />
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}>
+        {providersQuery.isFetching ? t("common.loading") : t("settings.agents.refresh")}
+      </Text>
+    </Pressable>
+  );
+
   return (
-    <View style={{ gap: 20 }}>
-      <SettingsSection title={t("settings.sections.globalCapabilities")}>
+    <View style={{ gap: 12, paddingBottom: 24 }}>
+      <SettingsSection title={t("settings.sections.general")}>
         <SettingsCard>
-          <SettingsSwitch
-            label={t("settings.toggles.injectToolsLabel")}
-            hint={t("settings.toggles.injectToolsHint")}
-            value={values.injectTools}
-            disabled={settings.saving}
-            onValueChange={(injectTools) => void savePatch((p) => ({ ...p, injectTools }))}
-          />
-          <SettingsSwitch
-            label={t("settings.toggles.injectAwarenessLabel")}
-            hint={t("settings.toggles.injectAwarenessHint")}
-            value={values.injectAwareness}
-            disabled={settings.saving}
-            onValueChange={(injectAwareness) =>
-              void savePatch((p) => ({ ...p, injectAwareness }))
-            }
-          />
           <SettingsSwitch
             label={t("settings.toggles.defaultPotetoModeLabel")}
-            hint={t("settings.toggles.defaultPotetoModeHint")}
             value={values.defaultPotetoMode}
             disabled={settings.saving}
-            onValueChange={(defaultPotetoMode) =>
-              void savePatch((p) => ({ ...p, defaultPotetoMode }))
-            }
+            onValueChange={(defaultPotetoMode) => void savePatch((p) => ({ ...p, defaultPotetoMode }))}
           />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title={t("settings.sections.permissionMode")}>
-        <SettingsCard>
-          <SettingsRow
-            label={t("settings.permission.modeLabel")}
-            hint={t("settings.permission.modeHint")}
-          >
-            <ModePickerTrigger
-              value={values.defaultPermissionMode}
-              theme={theme}
-              disabled={settings.saving}
-              onPress={() => setModePickerOpen(true)}
-            />
-          </SettingsRow>
-          <SettingsSwitch
-            label={t("settings.permission.applyToNewAgentsLabel")}
-            hint={t("settings.permission.applyToNewAgentsHint")}
-            value={values.applyModeToNewAgents}
-            disabled={settings.saving || values.defaultPermissionMode === "inherit"}
-            onValueChange={(applyModeToNewAgents) =>
-              void savePatch((p) => ({ ...p, applyModeToNewAgents }))
-            }
-          />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title={t("settings.sections.reasoningBudget")}>
-        <SettingsCard>
           <SettingsSelect<PstackBudget>
             label={t("settings.budget.label")}
-            hint={t("settings.budget.hint")}
             value={values.budget}
             disabled={settings.saving}
             options={[
@@ -300,158 +300,249 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
             ]}
             onValueChange={(budget) => void savePatch((p) => ({ ...p, budget }))}
           />
+          <SettingsRow label={t("settings.permission.modeLabel")}>
+            <ModePickerTrigger
+              value={values.defaultPermissionMode}
+              theme={theme}
+              disabled={settings.saving}
+              onPress={() => setModePickerOpen(true)}
+            />
+          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title={t("settings.sections.roleRouting")}>
+      <SettingsSection title={t("settings.sections.workers")} trailing={refresh}>
         <SettingsCard>
-          <SettingsAction
-            label={t("settings.autoFill.label")}
-            hint={t("settings.autoFill.hint", { count: availableCount })}
-            actionLabel={t("settings.autoFill.action")}
-            disabled={settings.saving || providersQuery.isLoading}
-            onPress={() => void autoFillMultiProviderPanels()}
+          {providersQuery.error && (
+            <SettingsRow label={t("settings.statusLabel")} error={providersQuery.error.message} />
+          )}
+          <GroupButton
+            {...rowProps}
+            icon="Users"
+            label={t("settings.sections.roles")}
+            summary={t("settings.sections.roleCount", { count: overview.roles })}
+            issues={overview.roleIssues}
+            expanded={section === "roles"}
+            onPress={() => toggle("roles")}
           />
-          {SINGLE_ROLE_META.map((role) => {
-            const roleLabel = t(`settings.roles.${role.key}.label` as const);
-            const currentVal = values.roleModels[role.key];
-            return (
-              <SettingsRow
-                key={role.key}
-                label={roleLabel}
-                hint={t(`settings.roles.${role.key}.hint` as const)}
-              >
-                <ModelPickerTrigger
-                  value={currentVal}
-                  providers={providers}
-                  profiles={profiles}
-                  theme={theme}
-                  disabled={settings.saving}
-                  onPress={() =>
-                    setPickerTarget({
-                      kind: "single",
-                      roleKey: role.key,
-                      title: roleLabel,
-                      value: currentVal,
-                    })
-                  }
-                />
-              </SettingsRow>
-            );
-          })}
-        </SettingsCard>
-      </SettingsSection>
+          {section === "roles" &&
+            SINGLE_ROLE_META.map(({ key }) => {
+              const title = t(`settings.roles.${key}.label` as const);
+              return (
+                <SettingsRow key={key} label={title} error={routingError(key)}>
+                  {modelButton({ kind: "single", roleKey: key, title, value: values.roleModels[key] })}
+                </SettingsRow>
+              );
+            })}
 
-      {PANEL_ROLE_META.map((panel) => {
-        const seats = values.roleModels[panel.key];
-        const panelLabel = t(`settings.roles.${panel.key}.label` as const);
-        return (
-          <SettingsSection key={panel.key} title={panelLabel}>
-            <SettingsCard>
-              <SettingsRow
-                label={panel.pstackName}
-                hint={t(`settings.roles.${panel.key}.hint` as const)}
-              />
-              {seats.map((seatValue, idx) => {
-                const seatLabel = t("settings.panel.seatLabel", { index: idx + 1 });
-                return (
-                  <SettingsRow key={`${panel.key}-${idx}`} label={seatLabel}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap",
-                        justifyContent: "flex-end",
-                      }}
-                    >
-                      <ModelPickerTrigger
-                        value={seatValue}
-                        providers={providers}
-                        profiles={profiles}
-                        theme={theme}
-                        disabled={settings.saving}
-                        onPress={() =>
-                          setPickerTarget({
-                            kind: "panel",
-                            panelKey: panel.key,
-                            seatIndex: idx,
-                            title: `${panelLabel} · ${seatLabel}`,
-                            value: seatValue,
-                          })
+          <GroupButton
+            {...rowProps}
+            icon="Layers"
+            label={t("settings.sections.panels")}
+            summary={t("settings.sections.seatCount", {
+              groups: PANEL_ROLE_META.length,
+              count: overview.seats,
+            })}
+            issues={overview.panelIssues.length}
+            expanded={!!selectedPanel}
+            onPress={() => toggle(selectedPanel ?? firstPanel.key)}
+          />
+          {selectedPanel && (
+            <>
+              <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 10 }}>
+                <View
+                  accessibilityRole="tablist"
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}
+                >
+                  {PANEL_ROLE_META.map(({ key }) => {
+                    const active = key === selectedPanel;
+                    const title = t(`settings.roles.${key}.label` as const);
+                    const issues = overview.panelIssues.filter((issue) => issue.key === key).length;
+                    return (
+                      <Pressable
+                        key={key}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={
+                          issues
+                            ? title + " · " + t("settings.sections.issues", { count: issues })
+                            : title
                         }
-                      />
-                      {seats.length > 1 ? (
+                        onPress={() => setSection(key)}
+                        style={({ pressed }) => ({
+                          paddingVertical: 8,
+                          paddingHorizontal: 10,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          backgroundColor: active || pressed ? theme.colors.surface2 : "transparent",
+                          borderRadius: 7,
+                        })}
+                      >
+                        <Text
+                          style={{
+                            fontSize: theme.fontSize?.sm ?? 12,
+                            fontWeight: active ? "600" : "400",
+                            color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
+                          }}
+                        >
+                          {title}
+                        </Text>
+                        {issues > 0 && (
+                          <Icon name="TriangleAlert" size={13} color={theme.colors.statusWarning} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text
+                  style={{ color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 }}
+                >
+                  {t(`settings.roles.${selectedPanel}.hint` as const)}
+                </Text>
+              </View>
+              {values.roleModels[selectedPanel].map((value, index, seats) => {
+                const label = t("settings.panel.seatLabel", { index: index + 1 });
+                const target = selectedPanel + "." + index;
+                return (
+                  <SettingsRow key={target} label={label} error={routingError(target)}>
+                    <View
+                      style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" }}
+                    >
+                      <View style={{ flexShrink: 1 }}>
+                        {modelButton({
+                          kind: "panel",
+                          panelKey: selectedPanel,
+                          seatIndex: index,
+                          value,
+                          title: t(`settings.roles.${selectedPanel}.label` as const) + " · " + label,
+                        })}
+                      </View>
+                      {seats.length > 1 && (
                         <Pressable
                           accessibilityRole="button"
-                          onPress={() => removePanelSeat(panel.key, idx)}
-                          style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+                          accessibilityLabel={t("settings.panel.removeSeat", { index: index + 1 })}
+                          onPress={() => removePanelSeat(selectedPanel, index)}
+                          disabled={settings.saving}
+                          style={{ padding: 8 }}
                         >
-                          <Text
-                            accessibilityLanguage={locale}
-                            style={{
-                              color: theme.colors.statusDanger,
-                              fontSize: theme.fontSize?.sm ?? 12,
-                            }}
-                          >
-                            {t("settings.panel.removeSeat", { index: idx + 1 })}
-                          </Text>
+                          <Icon name="Trash2" size={15} color={theme.colors.foregroundMuted} />
                         </Pressable>
-                      ) : null}
+                      )}
                     </View>
                   </SettingsRow>
                 );
               })}
               <SettingsAction
-                label={t("settings.panel.addSeatLabel")}
-                hint={t("settings.panel.addSeatHint")}
+                label={t("settings.panel.addSeatLabel", {
+                  count: values.roleModels[selectedPanel].length,
+                })}
                 actionLabel={t("settings.panel.addSeatAction")}
-                disabled={settings.saving || seats.length >= 6}
-                onPress={() => addPanelSeat(panel.key)}
+                disabled={settings.saving || values.roleModels[selectedPanel].length >= 6}
+                onPress={() => addPanelSeat(selectedPanel)}
               />
-            </SettingsCard>
-          </SettingsSection>
-        );
-      })}
+              <SettingsAction
+                label={t("settings.autoFill.label")}
+                hint={t("settings.autoFill.hint", { count: availableCount })}
+                actionLabel={t("settings.autoFill.action")}
+                disabled={settings.saving || providersQuery.isLoading || !availableCount}
+                onPress={() => void autoFillMultiProviderPanels()}
+              />
+            </>
+          )}
 
-      <SettingsSection title={t("settings.sections.cliSkillsExport")}>
-        <SettingsCard>
-          <SettingsRow label={t("settings.skillsSync.statusLabel")} hint={syncStatusHint} />
-          <SettingsAction
-            label={t("settings.skillsSync.syncLabel")}
-            hint={t("settings.skillsSync.syncHint")}
-            actionLabel={
-              skillSyncMutation.isPending ? t("common.working") : t("settings.skillsSync.syncAction")
+          <GroupButton
+            {...rowProps}
+            icon="Contact"
+            label={t("settings.agents.title")}
+            summary={
+              providersQuery.isLoading
+                ? t("common.loading")
+                : profiles.length || overview.linked
+                  ? t("settings.agents.status", { count: profiles.length, bound: overview.linked })
+                  : t("settings.sections.noProfiles")
             }
-            disabled={skillSyncMutation.isPending}
-            onPress={() => skillSyncMutation.mutate("sync")}
+            expanded={section === "profiles"}
+            onPress={() => toggle("profiles")}
           />
-          {(skillSyncQuery.data?.installedCount ?? 0) > 0 ? (
-            <SettingsAction
-              label={t("settings.skillsSync.removeLabel")}
-              hint={t("settings.skillsSync.removeHint")}
-              actionLabel={t("settings.skillsSync.removeAction")}
-              disabled={skillSyncMutation.isPending}
-              onPress={() => skillSyncMutation.mutate("remove")}
+          {section === "profiles" && (
+            <ProfileSettings
+              settings={settings}
+              providers={providers}
+              profiles={profiles}
+              refresh={providersQuery.refetch}
+              theme={theme}
             />
-          ) : null}
+          )}
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title={t("settings.sections.reset")}>
-        <SettingsCard>
-          <SettingsAction
-            label={t("settings.resetAll.label")}
-            hint={t("settings.resetAll.hint")}
-            actionLabel={t("common.reset")}
-            disabled={settings.saving}
-            onPress={async () => {
-              const ok = await settings.reset();
-              if (ok) toast.show(t("settings.resetSuccessToast"), { variant: "success" });
-            }}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      <SettingsCard>
+        <GroupButton
+          {...rowProps}
+          icon="SlidersHorizontal"
+          label={t("settings.sections.advanced")}
+          summary={t("settings.sections.advancedHint")}
+          expanded={section === "advanced"}
+          onPress={() => toggle("advanced")}
+        />
+        {section === "advanced" && (
+          <>
+            <SettingsSwitch
+              label={t("settings.toggles.injectToolsLabel")}
+              hint={t("settings.toggles.injectToolsHint")}
+              value={values.injectTools}
+              disabled={settings.saving}
+              onValueChange={(injectTools) => void savePatch((p) => ({ ...p, injectTools }))}
+            />
+            <SettingsSwitch
+              label={t("settings.toggles.injectAwarenessLabel")}
+              hint={t("settings.toggles.injectAwarenessHint")}
+              value={values.injectAwareness}
+              disabled={settings.saving}
+              onValueChange={(injectAwareness) => void savePatch((p) => ({ ...p, injectAwareness }))}
+            />
+            <SettingsSwitch
+              label={t("settings.permission.applyToNewAgentsLabel")}
+              hint={t("settings.permission.applyToNewAgentsHint")}
+              value={values.applyModeToNewAgents}
+              disabled={settings.saving || values.defaultPermissionMode === "inherit"}
+              onValueChange={(applyModeToNewAgents) =>
+                void savePatch((p) => ({ ...p, applyModeToNewAgents }))
+              }
+            />
+            <SettingsAction
+              label={t("settings.skillsSync.syncLabel")}
+              hint={syncStatusHint}
+              error={skillSyncQuery.error?.message}
+              actionLabel={
+                skillSyncMutation.isPending ? t("common.working") : t("settings.skillsSync.syncAction")
+              }
+              disabled={skillSyncMutation.isPending}
+              onPress={() => skillSyncMutation.mutate("sync")}
+            />
+            {(skillSyncQuery.data?.installedCount ?? 0) > 0 && (
+              <SettingsAction
+                label={t("settings.skillsSync.removeLabel")}
+                hint={t("settings.skillsSync.removeHint")}
+                actionLabel={t("settings.skillsSync.removeAction")}
+                disabled={skillSyncMutation.isPending}
+                onPress={() => skillSyncMutation.mutate("remove")}
+              />
+            )}
+            <SettingsAction
+              label={t("settings.resetAll.label")}
+              hint={t("settings.resetAll.hint")}
+              actionLabel={t("common.reset")}
+              disabled={settings.saving}
+              onPress={async () => {
+                const ok = await settings.reset();
+                if (ok) toast.show(t("settings.resetSuccessToast"), { variant: "success" });
+              }}
+            />
+          </>
+        )}
+      </SettingsCard>
 
       <ModePickerModal
         open={modePickerOpen}
@@ -484,5 +575,76 @@ export function PstackSettingsScreen({ theme, layout }: PluginSurfaceProps) {
         }}
       />
     </View>
+  );
+}
+
+function GroupButton({
+  label,
+  icon,
+  summary,
+  issues = 0,
+  expanded,
+  onPress,
+  theme,
+  compact,
+}: {
+  label: string;
+  icon: string;
+  summary: string;
+  issues?: number;
+  expanded: boolean;
+  onPress: () => void;
+  theme: PluginSurfaceProps["theme"];
+  compact: boolean;
+}) {
+  const { t } = useTranslation(messages);
+  const { colors, fontSize } = theme;
+  const warning = issues ? t("settings.sections.issues", { count: issues }) : "";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel={[label, summary, warning].filter(Boolean).join(" · ")}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        minHeight: 54,
+        backgroundColor: pressed || expanded ? colors.surface2 : "transparent",
+      })}
+    >
+      <Icon name={icon} size={17} color={expanded ? colors.accent : colors.foregroundMuted} />
+      <View
+        style={{
+          flex: 1,
+          flexDirection: compact ? "column" : "row",
+          gap: 5,
+          justifyContent: "space-between",
+        }}
+      >
+        <Text style={{ fontSize: fontSize?.base ?? 14, color: colors.foreground, fontWeight: "500" }}>
+          {label}
+        </Text>
+        <Text
+          style={{
+            color: colors.foregroundMuted,
+            fontSize: fontSize?.sm ?? 12,
+            alignSelf: compact ? "flex-start" : "center",
+          }}
+        >
+          {summary}
+        </Text>
+      </View>
+      {!!warning && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Icon name="TriangleAlert" size={14} color={colors.statusWarning} />
+          <Text style={{ color: colors.statusWarning, fontSize: fontSize?.sm ?? 12 }}>{warning}</Text>
+        </View>
+      )}
+      <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
+    </Pressable>
   );
 }

@@ -1,5 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
+  applyProfilesRpc,
+  previewProfilesRpc,
   buildPromptRpc,
   catalogRpc,
   providersRpc,
@@ -20,6 +22,7 @@ import {
   queryPstackCatalog,
   readPstackItem,
 } from "./server/corpus";
+import { applyProfiles, previewProfiles } from "./server/agent-profiles";
 import { manageGlobalSkills } from "./server/global-skills";
 import {
   buildActivePotetoModeSystemPrompt,
@@ -74,6 +77,13 @@ export default function contribute(server: PluginServerContext) {
     return discoverProviderCatalog(paseo);
   });
 
+  server.handle(previewProfilesRpc, async ({ action }, { paseo }) =>
+    previewProfiles(paseo, await settingsHandle.read(), action),
+  );
+  server.handle(applyProfilesRpc, (input, { paseo }) =>
+    applyProfiles(paseo, () => settingsHandle.read(), input),
+  );
+
   server.handle(buildPromptRpc, async ({ kind, name, userArgs }) => {
     return buildInvocationPrompt(kind, name, userArgs);
   });
@@ -83,6 +93,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   const removeCreateHook = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
+    if (request.metadata?.[PSTACK_PARENT_META_KEY]) return;
     const settings = await currentSettings();
     if (!settings.applyModeToNewAgents || settings.defaultPermissionMode === "inherit") {
       return;
@@ -224,6 +235,9 @@ export default function contribute(server: PluginServerContext) {
     const message = [
       `[pstack worker ${outcomeKind}] "${title}" (${worker.id})`,
       `Provider: ${worker.provider} | CWD: ${worker.cwd}`,
+      ...(worker.metadata["pstack.workerProfile"]
+        ? [`Host profile: ${worker.metadata["pstack.workerProfile"]} (${worker.metadata["pstack.workerProfileId"]})`]
+        : []),
       ``,
       preview,
     ].join("\n");

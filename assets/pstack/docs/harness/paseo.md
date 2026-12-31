@@ -32,11 +32,17 @@ pstack skills use Cursor names. Inside Paseo, read this adapter once per session
 
 | Cursor | Paseo |
 | --- | --- |
-| `~/.cursor/rules/pstack-models.mdc` | Stored in Paseo's plugin host settings (`paseo-pstack`). Call `pstack_config({ action: "get" })` to read the active reasoning budget (`large`, `medium`, `small`), per-role `provider/model` assignments, and live available Paseo providers/models. |
-| `/setup-pstack` | In Paseo UI, type `/setup-pstack` or open **Settings → Plugins → Pstack**. Inside an agent, call `pstack_config({ action: "list_providers" })` and `pstack_config({ action: "update", ... })` (or read `pstack_config` output) to inspect/configure models. |
+| `~/.cursor/rules/pstack-models.mdc` | Stored in Paseo's plugin host settings (`paseo-pstack`). Call `pstack_config({ includeProviders: true })` to read the active reasoning budget (`large`, `medium`, `small`), per-role `provider/model` assignments, and live available Paseo providers/models. |
+| `/setup-pstack` | In Paseo UI, type `/setup-pstack` or open **Settings → Plugins → Pstack**. Use `pstack_config({ includeProviders: true })` to inspect Host Agent Profiles, When to use notes and routing issues. Use the settings screen to preview and apply links or generate profiles. |
 | Cursor model slugs (`claude-opus-5-5-xhigh-fast`, `gemini-4-neon-xhigh`, etc.) | Paseo uses `<provider>/<model>` specs (for example `codex/gpt-5.4`, `cursor/claude-opus-5-5-xhigh-fast`, `opencode/...`, `pi/...`, `omp/...`, `better-paseo-antigravity/...`) or `"inherit-parent"`. |
 | `inherit-parent` or `auto` | Runs the worker on the parent agent's own Paseo provider and model. |
 | Multi-model panels (`arena runners`, `arena cross-judge pool`, `interrogate reviewers`) | Configure distinct Paseo providers/models in Settings (e.g., one `codex`, one `cursor` or `better-paseo-antigravity`, one `opencode`/`pi`). `pstack_spawn_worker` resolves panel seats automatically when given `role` and optional `seatIndex` or explicit `providerModel`. |
+
+### Host Agent Profiles
+
+- Use `pstack_spawn_worker` with a role, a concrete task and a zero-based panel seat. Omit `providerModel` and `mode` unless the user explicitly requests an override. For a named Host profile, look up its ID and pass `providerModel: "profile:<id>"`.
+- Explicit profile bindings win over optional smart matching. Matching uses specialties and task keywords in names and routing notes. Configured panel models stay distinct. Unmatched roles use their model or the parent. Only the separate opt-in auto-create setting permits adding a profile at launch.
+- Profiles provide launch settings, not task instructions. Each worker gets a fresh session, its own Pstack persona and the worker contract. Never copy a profile system prompt into a task brief. Report missing or invalid bindings and ask for a new selection instead of silently changing the model or permission mode.
 
 ## Paths & Scripts
 
